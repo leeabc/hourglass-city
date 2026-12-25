@@ -182,7 +182,7 @@ function advice(s: State): string | null {
 }
 
 /** Shows where the blueprint would land and what would come of it. */
-function aim(at: [number, number] | null) {
+function aim(at: [number, number] | null, tapped = false) {
   if (over && at && over[0] === at[0] && over[1] === at[1] && stage.hint) return;
   over = at;
   const s = run;
@@ -202,6 +202,7 @@ function aim(at: [number, number] | null) {
     if (night.doomed.has(mine)) tail += `<p class="down">今晚會撞碎</p>`;
     tail += `<p class="${d < 0 ? "down" : d ? "up" : ""}">今晚 ${d ? `${fmt(outlook.light)} → ` : ""}${fmt(night.light)} 光</p>`;
   }
+  if (tapped) tail += `<p class="now">再點一次就蓋</p>`;
   hud.note(name + tail, colX(c), rowY(r));
 }
 /** Tells about the building under the pointer. */
@@ -507,12 +508,14 @@ const DO: Record<string, (e: HTMLElement) => void> = {
 
 /** A blueprint being dragged: which, where it was picked up, and whether it has really moved. */
 let drag: { i: number; x: number; y: number; moved: boolean; was: boolean } | null = null;
-/** Under a fingertip nothing can be seen, so the blueprint floats above it. */
-const lifted = (e: PointerEvent) => stage.cellAt(e.clientX, e.clientY - (e.pointerType === "mouse" ? 0 : 58));
+/** A finger put down on the city with a blueprint in hand: where, whether it has moved, and whether it touched the very place already shown. */
+let press: { x: number; y: number; moved: boolean; sure: boolean } | null = null;
+/** Under a fingertip nothing can be seen, so a blueprint that is dragged floats above it. A tap means exactly what it touches. */
+const under = (e: PointerEvent, dragged: boolean) => stage.cellAt(e.clientX, e.clientY - (dragged && e.pointerType !== "mouse" ? 58 : 0));
 const playing = () => (phase === "play" || phase === "busy") && !screen.classList.contains("on");
 
 function release(e: PointerEvent) {
-  const at = drag && !drag.moved ? null : lifted(e);
+  const at = drag && !drag.moved ? null : under(e, true);
   if (held !== null && at && playing()) return void (sfx.drop(), act({ t: "build", hand: held, c: at[0], r: at[1] }));
   aim(null);
 }
@@ -530,10 +533,16 @@ window.addEventListener("pointermove", (e) => {
   if (drag) {
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 10) return;
     drag.moved = true;
-    return aim(lifted(e));
+    return aim(under(e, true));
+  }
+  if (press) {
+    if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 10) return;
+    if (!press.moved) aim(null);
+    press.moved = true;
+    return aim(under(e, true));
   }
   if (e.target !== canvas) return void (held === null && e.pointerType === "mouse" && inspect(null));
-  if (held !== null) aim(e.pointerType === "mouse" || e.buttons ? lifted(e) : null);
+  if (held !== null) aim(e.pointerType === "mouse" ? under(e, false) : null);
   else if (e.pointerType === "mouse") inspect(stage.at(e.clientX, e.clientY));
 });
 window.addEventListener("pointerup", (e) => {
@@ -544,12 +553,19 @@ window.addEventListener("pointerup", (e) => {
   else if (was) pick(null);
   drag = null;
 });
-window.addEventListener("pointercancel", () => ((drag = null), aim(null)));
+window.addEventListener("pointercancel", () => ((drag = press = null), aim(null)));
 canvas.addEventListener("pointerdown", (e) => {
   if (phase === "title") return void turnTitle();
   if (phase === "night") return void (stage.speed = (save.fast ? 1.7 : 1) * 2.6);
   if (!playing()) return;
-  if (held !== null) return aim(lifted(e));
+  if (held !== null) {
+    const at = under(e, false), h = stage.hint;
+    if (e.pointerType === "mouse") return aim(at);
+    // Anywhere from which it would come to rest in the same place counts as the same place.
+    press = { x: e.clientX, y: e.clientY, moved: false, sure: !!at && !!h && !!run && at[0] === h.c && landing(run, h.kind, at[0], at[1]) === h.r };
+    if (!press.sure) aim(at, true);
+    return;
+  }
   const at = stage.g.pick(e.clientX, e.clientY, 1.2);
   const who = stage.crowd.greet(at[0], at[1]);
   if (who) return sfx.chirp(who);
@@ -558,7 +574,12 @@ canvas.addEventListener("pointerdown", (e) => {
 });
 canvas.addEventListener("pointerup", (e) => {
   applySettings();
-  if (held !== null && !drag) release(e);
+  const p = press;
+  press = null;
+  if (held === null || drag) return;
+  if (e.pointerType === "mouse" || p?.moved) return release(e);
+  // There is no taking back a building, so a tap first shows what it would do.
+  if (p?.sure && over && playing()) sfx.drop(), void act({ t: "build", hand: held, c: over[0], r: over[1] });
 });
 screen.addEventListener("click", (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>("[data-do]");

@@ -199,6 +199,8 @@ export class Stage {
   private snapped = true;
   private last = 0;
   private running = false;
+  /** Played with a finger rather than a mouse. */
+  private touched = matchMedia("(pointer: coarse)").matches;
   /** When the screen last asked for a picture, and the shortest time it ever took to ask again. */
   private beat = -Infinity;
   private pulse = Infinity;
@@ -457,6 +459,7 @@ export class Stage {
     }
 
     for (const b of this.bodies.values()) if (b.p.lv > 3 && b.rise > 1.2 && !b.ghost) this.halo(b);
+    if (this.hint && this.touched) this.mark(this.hint);
 
     const { glory } = this, c = GLOW_OF[glory]!;
     if (glory > 1 && Math.random() < dt * (glory - 1) * 0.8) meteor(sp, glory > 4 ? hue(Math.random() * 6.28) : c);
@@ -486,6 +489,15 @@ export class Stage {
     }
   }
 
+  /** On a small screen a blueprint is hard to tell from what stands there already: a frame says which place is meant, a red one that something has to go. */
+  private mark({ c, r, razed }: Hint) {
+    const beat = 0.5 + 0.5 * Math.sin(this.time * 6), e = 0.51 + 0.04 * beat, x = colX(c), y = rowY(r), ink: P3 = razed === null ? [4, 3.4, 1.9] : [3.2, 0.16, 0.1];
+    // Dark behind bright, so that it stands off houses, sky and sand alike.
+    for (const [w, tone, z] of [[0.075, [0.02, 0.01, 0.02], 0.7], [0.042, ink, 0.71]] as const) for (const s of [-1, 1]) {
+      this.sparks.hold("chip", [x + s * e, y, z], w, e * 1.12, [...tone], 1);
+      this.sparks.hold("chip", [x, y + s * e, z], w, e * 1.12, [...tone], 1, 0.3, Math.PI / 2);
+    }
+  }
   /** Light that never leaves a great house: rays behind it, and sparks on orbits that pass before and behind. */
   private halo(b: Body) {
     const sp = this.sparks, last = b.p.lv > 4, t = this.time + b.p.id * 1.7, tint = TINT[b.p.kind], c: P3 = [tint[0] * 1.5 + 0.35, tint[1] * 1.5 + 0.28, tint[2] * 1.5 + 0.15], { x, y } = b, s = b.size;
@@ -523,7 +535,8 @@ export class Stage {
     // The half being built fills the view, but whatever pokes through the neck has to stay in it.
     let reach = 1.15;
     for (const b of this.bodies.values()) reach = Math.max(reach, -s * b.y + 0.95);
-    const near = s < 0 ? this.fit(-5.05, reach, 7.9) : this.fit(-reach, 5.05, 7.9), far = this.fit(-5.35, 5.35, 8.9), k = this.wide;
+    // On an upright phone every bit of width goes to the houses rather than to the glass around them.
+    const broad = innerWidth < innerHeight ? 7.35 : 7.9, near = s < 0 ? this.fit(-5.05, reach, broad) : this.fit(-reach, 5.05, broad), far = this.fit(-5.35, 5.35, 8.9), k = this.wide;
     const to = { x: near.x + (far.x - near.x) * k, y: near.y + (far.y - near.y) * k, d: Math.max(near.d + (far.d - near.d) * k, near.d) };
     if (this.snapped) Object.assign(c, to, { tilt: -s, vx: 0, vy: 0, vd: 0 });
     this.snapped = false;
