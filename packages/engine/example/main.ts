@@ -56,7 +56,7 @@ function frame(now: number) {
   garden.swarm.emit({ at: [0, 1.2, 0], n: 200, way: [0, 1], cone: 0.35, depth: 0.35, slow: 1.5, fast: 2.6, life: 3, c: [0.05, 0.2, 0.5], to: [0.4, 0.5, 0.6], size: 0.01, weight: 0.5, drag: 0.3, bounce: 0.5 });
   garden.render({
     light: LIGHT, sun: key, moon: norm([-0.5, -0.8, 0]), spin: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), key, up: [0, 1, 0], draws: [{ mesh: "pavilion", model: ident(), parts, lit: 1 }],
-    sprites: new Float32Array(0), spriteCount: 0, glow: new Float32Array(11 * 11 * 4), shocks: [], hit: 0, fade: 1, chill: 0, calm: false,
+    sprites: new Float32Array(0), spriteCount: 0, glow: new Float32Array(11 * 11 * 4), shocks: [], hit: 0, fade: 1, chill: 0, motion: "some",
   });
 }
 requestAnimationFrame(frame);

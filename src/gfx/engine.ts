@@ -1,10 +1,11 @@
 /** The engine as this city uses it: with a sky full of clouds, a vessel of glass, sand, mist and people. */
 import { Block, MANY, MESH, Renderer, Swarm } from "@leeabc/engine";
-import type { Buffer, Gpu, Pass, Pipeline, Scene, Texture, VertexLayout } from "@leeabc/engine";
+import type { Buffer, Gpu, MeshData, Pass, Pipeline, Scene, Sight, Texture, VertexLayout } from "@leeabc/engine";
 import { norm } from "@leeabc/engine/math";
 import type { P3 } from "@leeabc/engine/math";
 import { SAND_Z, vessel } from "./glass.ts";
 import { MODELS } from "./models.ts";
+import { JOBS, WEARERS } from "./models/scenery.ts";
 import { BACKDROP, GRAINS, OWN } from "./shaders.ts";
 
 export type { Draw } from "@leeabc/engine";
@@ -28,22 +29,24 @@ const PANE: VertexLayout = { stride: 24, attributes: [[0, "float32x3", 0], [1, "
 
 /** Room for grains on a machine on a desk and on one in the hand. */
 const DESK = 262144, HAND = 65536;
+/** Held in the hand, a house is never wider than a sixth of the screen's shorter side, and always seen from the front. */
+const inHand = (): Sight => ({ least: 6 / (Math.min(innerWidth, innerHeight) * Math.min(2, devicePixelRatio || 1)), lean: 0.32 });
 
 export class Engine extends Renderer {
   /** Sand and sparks by the thousand. */
   readonly swarm: Swarm;
   private world = new Block(GRAINS.drift.structs.get("World")!);
   private last = 0;
-  private small = matchMedia("(pointer: coarse)").matches;
   private backdrop!: Texture;
   private own: Record<"clouds" | "back" | "folk" | "folkCaster" | "sand" | "grain" | "mist" | "glass" | "far", Pipeline>;
-  private folk: Buffer;
+  /** For every trade the triangles it needs, and where everyone who follows it stands. */
+  private folk: { index: Buffer | null; count: number; who: Buffer; n: number; data: Float32Array }[];
   private wall: { vertices: Buffer; index: Buffer; count: number };
   private hall = new Block(OWN.back.structs.get("Hall")!);
   private now!: Frame;
 
   constructor(gpu: Gpu) {
-    super(gpu, document.querySelector("#builder")!.textContent!, MODELS);
+    super(gpu, document.querySelector("#builder")!.textContent!, MODELS, matchMedia("(pointer: coarse)").matches ? inHand() : undefined);
     this.bounds = [5.2, 5.3, 2.3];
     const solid = { targets: ["hdr"], samples: MANY, depth: { write: true, test: true } } as const, O = OWN;
     this.own = {
@@ -53,8 +56,8 @@ export class Engine extends Renderer {
       mist: gpu.pipeline({ shader: O.mist, targets: ["rgba16f"] }), glass: gpu.pipeline({ shader: O.glass, buffers: [PANE], targets: ["hdr"] }), grain: gpu.pipeline({ shader: O.grain, targets: ["hdr"], blend: "over", strip: true }),
     };
     this.swarm = new Swarm(gpu, GRAINS, this.small ? HAND : DESK);
-    this.folk = gpu.buffer("vertex", MAX_FOLK * FOLK_FLOATS * 4);
-    const { v, index } = vessel();
+    this.folk = JOBS.map(() => ({ index: null, count: 0, who: gpu.buffer("vertex", MAX_FOLK * FOLK_FLOATS * 4), n: 0, data: new Float32Array(MAX_FOLK * FOLK_FLOATS) }));
+    const { v, index } = this.small ? vessel(64, 48) : vessel(96, 96);
     this.wall = { vertices: gpu.buffer("vertex", v), index: gpu.buffer("index", index), count: index.length };
   }
 
@@ -77,9 +80,26 @@ export class Engine extends Renderer {
     gpu.mips(clouds);
   }
 
+  /** Gives every trade an index of its own, without what others wear. */
+  protected override upload(key: string, name: string, d: MeshData) {
+    super.upload(key, name, d);
+    if (name !== "folk") return;
+    const bytes = new Uint8Array(d.verts), stuff = d.index.map((v) => bytes[v * MESH.stride + 15]!);
+    this.folk.forEach((f, job) => {
+      const index = d.index.filter((_, i) => (WEARERS[stuff[i]!]! >> job) & 1);
+      f.index = this.gpu.buffer("index", index);
+      f.count = index.length;
+    });
+  }
+
   render(f: Frame) {
     this.now = f;
-    if (f.folkCount) this.gpu.write(this.folk, f.folk.subarray(0, f.folkCount * FOLK_FLOATS));
+    for (const t of this.folk) t.n = 0;
+    for (let i = 0; i < f.folkCount; i++) {
+      const at = i * FOLK_FLOATS, t = this.folk[f.folk[at + 16]!]!;
+      t.data.set(f.folk.subarray(at, at + FOLK_FLOATS), t.n++ * FOLK_FLOATS);
+    }
+    for (const { who, n, data } of this.folk) if (n) this.gpu.write(who, data.subarray(0, n * FOLK_FLOATS));
     const { sand } = f, wounds = new Float32Array(12);
     f.wounds.slice(0, 3).forEach((w, i) => wounds.set(w, i * 4));
     this.hall.set("level", [sand.low, sand.high, sand.flow, sand.slope]).set("g", sand.g).set("z", SAND_Z).set("flow", sand.flow).set("aura", f.aura).set("drop", sand.drop).set("spread", sand.spread).set("wounds", wounds).set("steps", f.vessel ? [8, 12, 16][this.quality]! : 0);
@@ -95,8 +115,8 @@ export class Engine extends Renderer {
     this.swarm.advance(g, dt, [gx, gy, 0], { W: this.world.set("cells", this.now.full) });
   }
   private people(p: Pass, pipe: Pipeline) {
-    const m = this.meshes.get("folk"), n = this.now.folkCount;
-    if (m && n) p.use(pipe).push("P", m.paint).mesh([m.vertices, this.folk], m.index).draw(m.count, n);
+    const m = this.meshes.get("folk");
+    if (m) for (const { index, count, who, n } of this.folk) if (n) p.use(pipe).push("P", m.paint).mesh([m.vertices, who], index).draw(count, n);
   }
   protected override shadows(p: Pass) {
     this.people(p, this.own.folkCaster);

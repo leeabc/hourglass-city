@@ -170,15 +170,13 @@ export class Stage {
   hover: number | null = null;
   /** The plan in the player's hand. Buildings it could join put their lights on. */
   hand: { kind: Kind; lv: number } | null = null;
-  /** One building alone on stage, for the collection. It sways with `turn`, never far enough to show the back of its wall. */
-  exhibit: { mesh: string; turn: number; lit: number; hour: number } | null = null;
+  /** One building alone on stage. It sways with `turn`, never far enough to show the back of its wall. In the collection it is seen `close`. */
+  exhibit: { mesh: string; turn: number; lit: number; hour: number; close: boolean } | null = null;
 
   insets = { top: 0, right: 0, bottom: 0, left: 0 };
   /** Game speed, and a temporary slowdown on top. */
   speed = 1; slow = 1;
   time = 0;
-  /** Whether resolution may change to keep the pace. */
-  steady = true;
   onFrame: (dt: number) => void = () => {};
 
   private tweens: Tween[] = [];
@@ -568,9 +566,9 @@ export class Stage {
       full: this.full, hit: this.hit, fade: this.fade, chill: this.chill, aura: [north[0] * this.aura, north[1] * this.aura, north[2] * this.aura] as P3,
     };
     if (solo) {
-      draws.push({ mesh: solo.mesh, model: trs([0, 0, 0], [0, Math.sin(solo.turn) * 0.55, 0]), parts: idling(solo.mesh, this.time), lit: solo.lit });
+      draws.push({ mesh: solo.close ? this.g.closeup(solo.mesh) : solo.mesh, model: trs([0, 0, 0], [0, Math.sin(solo.turn) * 0.55, 0]), parts: idling(solo.mesh, this.time), lit: solo.lit });
       this.shine(0, 0, HOT, solo.lit * 0.25);
-      return { ...base, sand: { low: 9, high: 9, flow: 0, slope: 0, g: [0, -1], drop: 0, spread: 0 }, wounds: [], shocks: [], vessel: false, calm: false };
+      return { ...base, sand: { low: 9, high: 9, flow: 0, slope: 0, g: [0, -1], drop: 0, spread: 0 }, wounds: [], shocks: [], vessel: false, motion: "cut" };
     }
     const lv = this.sandLevels(g);
     this.scenery(draws);
@@ -599,7 +597,7 @@ export class Stage {
     // Same meshes side by side save the renderer from switching.
     draws.sort((a, b) => (a.ghost ? 1 : 0) - (b.ghost ? 1 : 0) || (a.mesh < b.mesh ? -1 : a.mesh > b.mesh ? 1 : 0));
     return {
-      ...base, vessel: !this.shattered, calm: !this.tweens.length && !this.debris.length && this.trauma < 0.02,
+      ...base, vessel: !this.shattered, motion: !this.tweens.length && !this.debris.length && this.trauma < 0.02 ? "none" : "some",
       sand: { low: lv.low, high: lv.high, flow: this.flow, slope: 0.35 * (1 - Math.abs(Math.sin(this.spin))) * (this.sand > 0.02 ? 1 : 0.5), g, drop, spread: 0.8 },
       wounds: WOUNDS.map(([x, y, z], i) => [x, y, z, this.cracks[i]!]),
       shocks: this.shocks.map((s) => {
@@ -646,7 +644,7 @@ export class Stage {
   }
   private sitting(mesh: string) {
     const { exhibit, insets, time, fade, chill } = this, size = 240, out = document.createElement("canvas");
-    this.exhibit = { mesh, turn: 0.08, lit: 0.4, hour: 0.6 };
+    this.exhibit = { mesh, turn: 0.08, lit: 0.4, hour: 0.6, close: false };
     this.insets = { top: 0, right: 0, bottom: 0, left: 0 };
     this.time = this.chill = 0;
     this.fade = 1;

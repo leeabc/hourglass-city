@@ -296,7 +296,7 @@ function choose(s: State) {
       return `<button class="choice" data-do="take" data-i="${i}" style="--c:${k.tint}"><canvas width="240" height="240" data-mesh="${o.id}2"></canvas><b>新建築：${k.name}</b><p>${k.rule}</p></button>`;
     }).join("")}</div>`);
   sfx.offer();
-  stage.pace.adapt();
+  void stage.pace.adapt();
 }
 async function take(i: number) {
   const s = run;
@@ -465,7 +465,7 @@ function gallery() {
   enter("show");
   const { kind, lv, night } = look, k = KINDS[kind], known = save.met.includes(`${kind}${lv}`);
   void stage.g.load(`${kind}${lv}`, true);
-  stage.exhibit = { mesh: `${kind}${lv}`, turn: stage.exhibit?.turn ?? 0.5, lit: night ? 1 : 0, hour: night ? 4 : 1.5 };
+  stage.exhibit = { mesh: `${kind}${lv}`, turn: stage.exhibit?.turn ?? 0.5, lit: night ? 1 : 0, hour: night ? 4 : 1.5, close: true };
   open("show", `
     <div class="tabs"><button class="btn" aria-selected="true">建築</button><button class="btn" data-do="secrets">祕密 ${save.secrets.length}／${Object.keys(SECRETS).length}</button><button class="btn round" data-do="lamp" aria-label="${night ? "看白天" : "看晚上"}">${night ? ICON.sun : ICON.moon}</button><button class="btn round" data-do="back" aria-label="關閉">${ICON.close}</button></div>
     <div class="plaque sheet">

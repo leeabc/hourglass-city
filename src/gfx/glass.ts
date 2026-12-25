@@ -16,7 +16,7 @@ fn waist(y: f32) -> vec2f { let a = sqrt(y * y + .012); let l = select(1.16 + 1.
 `;
 
 /** Vessel as a mesh: position and outward normal, from plate to plate. */
-export function vessel(rows = 96, seg = 96) {
+export function vessel(rows: number, seg: number) {
   const v = new Float32Array((rows + 1) * (seg + 1) * 6), index = new Uint32Array(rows * seg * 6);
   for (let i = 0, o = 0; i <= rows; i++) for (let j = 0; j <= seg; j++, o += 6) {
     const y = -PLATE + (2 * PLATE * i) / rows, a = (j / seg) * Math.PI * 2, [x, z] = waist(y), e = 0.01, [x1, z1] = waist(y + e), s = Math.sin(a), c = Math.cos(a);

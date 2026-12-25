@@ -175,8 +175,7 @@ export type Job = (typeof JOBS)[number];
 const ALL = JOBS.map((_, i) => i), PEOPLE = ALL.slice(0, 8), only = (...jobs: Job[]) => jobs.map((j) => JOBS.indexOf(j));
 const EYES: Mat = { c: "#0c0b0c", t: T.crystal, r: 0.1 }, COLLAR: Mat = { c: "#c03028", t: T.canvas, r: 0.8 };
 /**
- * Everything anyone could wear or be is in one model, drawn once for the whole crowd; whatever does not belong to someone's trade is folded away.
- * Each stuff therefore says who has it.
+ * Everything anyone could wear or be is in one model, and each trade is drawn with its share of it. Each stuff therefore says who has it.
  */
 const STUFF: Record<string, [Mat, number[]]> = {
   coat: [{ c: "#7a2b1c", t: T.canvas, r: 0.9 }, PEOPLE], trousers: [{ c: "#2b2a33", t: T.canvas, r: 0.9 }, PEOPLE], skin: [{ c: "#c98f68", t: T.plaster, r: 0.7 }, PEOPLE],
@@ -273,6 +272,9 @@ function beasts(k: Kit) {
 /** Everyone at once, people one unit tall. Coats, trousers and fur are dyed one by one in the shader. */
 const folk: Model = {
   mats: Object.fromEntries(Object.entries(STUFF).map(([name, [mat]]) => [name, mat])),
+  // Nobody is taller than this, not even in the air, and up there they turn head over heels.
+  scale: 0.32,
+  loose: true,
   // The shader knows these by their order.
   parts: Object.fromEntries(["legL", "legR", "armL", "armR", "umbrella", "lantern", "pawsA", "pawsB", "tail", "head"].map((name) => [name, { at: [0, 0, 0] as const }])),
   build(k) {

@@ -1,7 +1,7 @@
 /** What only this city needs to draw: its sky, the glass, the sand, the mist between, and the people. The rest comes with the engine. */
 import { CRACK, DEPTH, ENGINE, FRAME, FULL, HEAD, LIGHT, library, NOISE, PAINT, SHADOW, SKY, swarmShaders } from "@leeabc/engine";
 import { WAIST } from "./glass.ts";
-import { HIPS, WEARERS, stuff } from "./models/scenery.ts";
+import { HIPS, stuff } from "./models/scenery.ts";
 
 /** Marches the clouds: a sea far below, towers on the horizon, thin veils above. Rounded cells carve the billows. */
 const CLOUDS = `${HEAD}${FULL}
@@ -56,16 +56,14 @@ fn near(p: vec2f) -> vec4f { return textureSampleLevel(backdrop, lin, p, 0.); }
   if (w.z < 0. && F.moonDisc > 0.) { let crater = hills(vec3f(m * .21, .3)) * .6 + hills(vec3f(m * .55, .7)) * .4; c = mix(c, vec3f(.78, .82, .90) * (.30 + 1.1 * crater) * (1.15 - .5 * r), F.moonDisc * ss(1.04, .97, r) * (clear * .7 + .3)); c += F.moonDisc * vec3f(.35, .42, .62) * exp(-r * .16) * .30 * (.5 + .5 * clear); }
   return vec4f(grit(enc(max(c, vec3f(0.))), u.at.xy), 1.); }`;
 
-/** The people and their animals: one model drawn many times. What someone does not wear is folded away, and limbs, tails and umbrellas are posed here. */
+/** The people and their animals. Limbs, tails and umbrellas are posed here. */
 const FOLK = `${HEAD}${FRAME}
 struct V { @builtin(position) at: vec4f, @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) rest: vec3f, @location(3) @interpolate(flat, either) who: vec2u, @location(4) @interpolate(flat, either) look: vec4f, @location(5) @interpolate(flat, either) orb: f32 }
-const WHO = array<u32, ${WEARERS.length}>(${WEARERS.map((n) => `${n}u`).join(", ")});
 fn rx(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(1., 0., 0., 0., c, s, 0., -s, c); }
 fn turned(p: vec3f, h: vec3f, m: mat3x3f) -> vec3f { return m * (p - h) + h; }
 /* at: xyz, scale. pose: yaw, roll, stride, umbrella. look: coat, trousers, lantern, walk phase. mood: left arm up, right arm up, crouch, lean. own: trade, tail, nod, light in the staff. */
 @vertex fn vs(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: vec2f, @location(3) tag: vec4f, @location(4) at: vec4f, @location(5) pose: vec4f, @location(6) look: vec4f, @location(7) mood: vec4f, @location(8) own: vec4f) -> V {
-  var p = pos; var n = nrm.xyz; let part = u32(tag.y * 255. + .5); let job = u32(own.x + .5); let stuff_ = u32(nrm.w * 127. + .5); let w = sin(look.w) * pose.z; var who = WHO;
-  let coat = vec4f(look.xyz, pose.w); if (((who[stuff_] >> job) & 1u) == 0u) { return V(vec4f(2., 2., 2., 1.), vec3f(0.), vec3f(0.), pos, vec2u(stuff_, job), coat, own.w); }
+  var p = pos; var n = nrm.xyz; let part = u32(tag.y * 255. + .5); let job = u32(own.x + .5); let stuff_ = u32(nrm.w * 127. + .5); let w = sin(look.w) * pose.z; let coat = vec4f(look.xyz, pose.w);
   let beast = job > 7u; let hip = select(select(${HIPS.rabbit}, ${HIPS.dog.toFixed(2)}, job == 9u), ${HIPS.cat}, job == 8u);
   if (beast && part != 5u) { var h = vec3f(0.); var m = mat3x3f(1., 0., 0., 0., 1., 0., 0., 0., 1.); let paw = part == 7u || part == 8u;
     if (paw) { h = vec3f(0., hip, select(-.13, .13, p.z > 0.)); m = rx(select(-w, w, part == 7u) * .55); }

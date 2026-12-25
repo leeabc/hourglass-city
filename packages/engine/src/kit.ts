@@ -38,6 +38,10 @@ export interface Part {
 export interface Model {
   mats: Record<string, Mat>;
   parts?: Record<string, Part>;
+  /** How large it is drawn at most, if not in its own units. */
+  scale?: number;
+  /** It turns round as it pleases, and so is seen from every side. */
+  loose?: boolean;
   build(k: Kit): void;
 }
 
@@ -45,8 +49,15 @@ export interface Model {
 export const STRIDE = 24;
 export const MAX_PARTS = 12;
 export const MAX_MATS = 26;
+/** How a model will be looked at, so that nothing has to be built that nobody could make out. */
+export interface Sight {
+  /** Length of the smallest thing that can be seen. */
+  least: number;
+  /** Widest angle between the line of sight and the z axis. */
+  lean: number;
+}
 /** Sizes of piece at which a model may be cut short when it is drawn small. */
-export const CUTS = [0.008, 0.014, 0.022, 0.034] as const;
+export const CUTS = [0.008, 0.014, 0.022, 0.034, 0.06] as const;
 export interface MeshData {
   verts: ArrayBuffer;
   index: Uint32Array;
@@ -80,10 +91,17 @@ export class Kit {
   private stack: M4[] = [ident()];
   private seed = 1;
   private seeds = 0;
+  /** Parts, by number, that show other sides of themselves as they move. */
+  private restless: Set<number>;
+  /** How it will be looked at, in its own units. */
+  private sight: Sight | null;
 
-  constructor(model: Model) {
+  /** Without `sight` everything is built as drawn. */
+  constructor(model: Model, sight?: Sight) {
+    this.sight = sight ? { least: sight.least / (model.scale ?? 1), lean: model.loose ? Math.PI : sight.lean } : null;
     this.mats = Object.keys(model.mats);
     this.parts = Object.keys(model.parts ?? {});
+    this.restless = new Set(Object.values(model.parts ?? {}).flatMap(({ axis = [0, 0, 1] }, i) => (axis[0] || axis[1] ? [i + 1] : [])));
     if (this.mats.length > MAX_MATS || this.parts.length >= MAX_PARTS) throw new Error("too many materials or parts");
   }
 
@@ -188,12 +206,42 @@ export class Kit {
     this.piece();
   }
 
+  // ---- as much detail as can be seen ----
+
+  /** The smallest length worth building, measured along the current axes; 0 if everything is. */
+  private get least() {
+    if (!this.sight) return 0;
+    const m = this.top;
+    return this.sight.least / Math.max(Math.hypot(m[0]!, m[1]!, m[2]!), Math.hypot(m[4]!, m[5]!, m[6]!), Math.hypot(m[8]!, m[9]!, m[10]!));
+  }
+  /** Sides that make a circle of radius `r` look round, at least `few`: its corners may miss the true curve by half of what can be seen. Shapes meant to have few stay as they are. */
+  private round(r: number, asked: number, few: number) {
+    return this.sight ? Math.min(asked, Math.max(few, Math.ceil(Math.PI * Math.sqrt(r / this.least)))) : asked;
+  }
+  /** Leaves out points of a path that lie on the way between their neighbours, as far as can be seen. */
+  private straight<P extends readonly number[]>(path: readonly P[]): readonly P[] {
+    if (!this.sight || path.length < 3) return path;
+    const least = this.least / 2, kept = [path[0]!];
+    let from = 0;
+    for (let i = 1; i < path.length - 1; i++) {
+      const a = path[from]!, b = path[i + 1]!, way = b.map((v, k) => v - a[k]!), long = Math.hypot(...way) || 1;
+      const strays = (p: P) => {
+        const t = Math.max(0, Math.min(1, p.reduce((s, v, k) => s + (v - a[k]!) * way[k]!, 0) / long ** 2));
+        return Math.hypot(...p.map((v, k) => v - a[k]! - way[k]! * t)) > least;
+      };
+      if (!path.slice(from + 1, i + 1).some(strays)) continue;
+      kept.push(path[i]!);
+      from = i;
+    }
+    return [...kept, path[path.length - 1]!];
+  }
+
   // ---- solids ----
 
   /** Bevelled block. Bevels borrow the faces' normals, so the light rolls over the edge; ones too fine to see are left out. */
   box(w: number, h: number, d: number, o: Solid = {}) {
     this.use(o.m);
-    const x = w / 2, z = d / 2, asked = Math.min(o.b ?? 0.005, w * 0.45, h * 0.45, d * 0.45), b = asked < 0.0028 ? 0 : asked, id: number[] = [];
+    const x = w / 2, z = d / 2, asked = Math.min(o.b ?? 0.005, w * 0.45, h * 0.45, d * 0.45), b = asked < Math.max(0.0028, this.least) ? 0 : asked, id: number[] = [];
     for (let i = 0; i < 8; i++) {
       const sx = i & 1 ? 1 : -1, sy = i & 2 ? 1 : -1, sz = i & 4 ? 1 : -1;
       const X = sx * x, Y = sy > 0 ? h : 0, Z = sz * z;
@@ -236,7 +284,7 @@ export class Kit {
   /** Convex or star-shaped outline in x, y pushed out along z, centred on z = 0. Points run counter-clockwise. */
   prism(outline: readonly V2[], d: number, o: Solid = {}) {
     this.use(o.m);
-    const n = outline.length, z = d / 2, b = Math.min(o.b ?? 0.004, d * 0.4);
+    const n = outline.length, z = d / 2, asked = Math.min(o.b ?? 0.004, d * 0.4), b = asked < this.least ? 0 : asked;
     const cx = outline.reduce((s, p) => s + p[0], 0) / n, cy = outline.reduce((s, p) => s + p[1], 0) / n;
     const edge = outline.map((p, i) => {
       const q = outline[(i + 1) % n]!, l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
@@ -261,10 +309,10 @@ export class Kit {
     return this;
   }
 
-  /** Spun around y: `profile` lists [radius, height] from bottom to top. Corners sharper than 40 degrees stay crisp. */
-  lathe(profile: readonly V2[], seg = 16, o: { m?: string; from?: number; span?: number } = {}) {
+  /** Spun around y: `outline` lists [radius, height] from bottom to top. Corners sharper than 40 degrees stay crisp. */
+  lathe(outline: readonly V2[], sides = 16, o: { m?: string; from?: number; span?: number } = {}) {
     this.use(o.m);
-    const { from = 0, span = 360 } = o, A = (from * Math.PI) / 180, S = (span * Math.PI) / 180;
+    const { from = 0, span = 360 } = o, A = (from * Math.PI) / 180, S = (span * Math.PI) / 180, profile = this.straight(outline), seg = this.round(Math.max(...profile.map((p) => p[0])), sides, Math.ceil((5 * span) / 360));
     const dirs = profile.slice(0, -1).map((p, i) => {
       const q = profile[i + 1]!, l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
       return [(q[1] - p[1]) / l, -(q[0] - p[0]) / l] as const;
@@ -295,9 +343,9 @@ export class Kit {
   }
 
   /** Round bar along a path; `r2` tapers it. Closed paths meet themselves. */
-  tube(path: readonly V3[], r: number, o: { m?: string; sides?: number; r2?: number; closed?: boolean } = {}) {
+  tube(way: readonly V3[], r: number, o: { m?: string; sides?: number; r2?: number; closed?: boolean } = {}) {
     this.use(o.m);
-    const { sides = 6, r2 = r, closed = false } = o, n = path.length, rings: number[][] = [];
+    const { r2 = r, closed = false } = o, path = closed ? this.straight([...way, way[0]!]).slice(0, -1) : this.straight(way), sides = this.round(Math.max(r, r2), o.sides ?? 6, 4), n = path.length, rings: number[][] = [];
     let up: P3 = [0, 1, 0];
     for (let i = 0; i < n; i++) {
       const p = path[i]!, a = path[closed ? (i + n - 1) % n : Math.max(0, i - 1)]!, b = path[closed ? (i + 1) % n : Math.min(n - 1, i + 1)]!, t = norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
@@ -511,15 +559,37 @@ export class Kit {
   // ---- finishing ----
 
   finish(): MeshData {
+    const index = new Uint32Array(this.index), min: P3 = [1e9, 1e9, 1e9], max: P3 = [-1e9, -1e9, -1e9];
+    this.pos.forEach((p, i) => {
+      const k = (i % 3) as 0 | 1 | 2;
+      min[k] = Math.min(min[k], p);
+      max[k] = Math.max(max[k], p);
+    });
+    // What is left out for want of sight still takes light away from its surroundings.
+    const shade = occlude(this.pos, index, min, max), sorted = this.sorted();
+    if (this.sight) this.tidy(sorted.index);
+    return { verts: this.packed(), min, max, ...shade, ...sorted };
+  }
+  /** Lays the corners that are still in use one after another, and tells the index where they went. */
+  private tidy(index: Uint32Array) {
+    const to = new Map<number, number>(), old = { pos: this.pos, nrm: this.nrm, uvs: this.uvs, tag: this.tag };
+    this.pos = [], this.nrm = [], this.uvs = [], this.tag = [];
+    index.forEach((v, i) => {
+      let at = to.get(v);
+      if (at === undefined) {
+        to.set(v, (at = to.size));
+        for (const k of ["pos", "nrm", "tag"] as const) this[k].push(old[k][v * 3]!, old[k][v * 3 + 1]!, old[k][v * 3 + 2]!);
+        this.uvs.push(old.uvs[v * 2]!, old.uvs[v * 2 + 1]!);
+      }
+      index[i] = at;
+    });
+  }
+  private packed() {
     const n = this.pos.length / 3, buf = new ArrayBuffer(n * STRIDE), f = new Float32Array(buf), i8 = new Int8Array(buf), u8 = new Uint8Array(buf), u16 = new Uint16Array(buf);
-    const min: P3 = [1e9, 1e9, 1e9], max: P3 = [-1e9, -1e9, -1e9];
     for (let i = 0; i < n; i++) {
       const o = i * STRIDE;
       for (const k of [0, 1, 2] as const) {
-        const p = this.pos[i * 3 + k]!;
-        f[(o >> 2) + k] = p;
-        min[k] = Math.min(min[k], p);
-        max[k] = Math.max(max[k], p);
+        f[(o >> 2) + k] = this.pos[i * 3 + k]!;
         i8[o + 12 + k] = this.nrm[i * 3 + k]! * 127;
       }
       u8[o + 15] = this.tag[i * 3]!;
@@ -528,8 +598,24 @@ export class Kit {
       u8[o + 20] = this.tag[i * 3 + 1]!;
       u8[o + 21] = this.tag[i * 3 + 2]!;
     }
-    const index = new Uint32Array(this.index), shade = occlude(this.pos, index, min, max);
-    return { verts: buf, min, max, ...shade, ...this.sorted() };
+    return buf;
+  }
+  /** The triangles of a piece, in the index from `from` to `to`, that anybody could make out. */
+  private seen(from: number, to: number): number[] {
+    const { least, lean } = this.sight!, all: { at: number; area: number; wide: number }[] = [], p = (j: number, k: number) => this.pos[this.index[j]! * 3 + k]!;
+    for (let j = from; j < to; j += 3) {
+      const [ux, uy, uz, vx, vy, vz] = [p(j + 1, 0) - p(j, 0), p(j + 1, 1) - p(j, 1), p(j + 1, 2) - p(j, 2), p(j + 2, 0) - p(j, 0), p(j + 2, 1) - p(j, 1), p(j + 2, 2) - p(j, 2)] as const;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, whole = Math.hypot(nx, ny, nz);
+      if (!whole) continue;
+      // Parts that turn show every side. All else is judged from where most of it can be seen.
+      const facing = this.restless.has(this.tag[this.index[j]! * 3 + 2]!) ? 1 : Math.cos(Math.max(0, Math.acos(Math.max(-1, Math.min(1, nz / whole))) - lean));
+      if (facing <= 0) continue;
+      const long = Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz), Math.hypot(vx - ux, vy - uy, vz - uz));
+      all.push({ at: j, area: whole * facing, wide: (whole / long) * facing });
+    }
+    // An edge too thin to see goes, unless the piece is nothing but thin edges, like a wire.
+    const most = Math.max(0, ...all.map((t) => t.area));
+    return all.filter((t) => t.wide > least / 2 || t.area > most / 3).flatMap(({ at }) => [this.index[at]!, this.index[at + 1]!, this.index[at + 2]!]);
   }
   /** Large pieces first, so that drawing only the front of the index leaves out what would be too small to see. */
   private sorted(): Pick<MeshData, "index" | "cuts"> {
@@ -545,10 +631,11 @@ export class Kit {
     const index = new Uint32Array(this.index.length), cuts = CUTS.map(() => 0);
     let n = 0;
     for (const { from, to, size } of pieces) {
-      for (let j = from; j < to; j++) index[n++] = this.index[j]!;
+      if (this.sight && size < this.sight.least) break;
+      for (const v of this.sight ? this.seen(from, to) : this.index.slice(from, to)) index[n++] = v;
       CUTS.forEach((least, i) => size >= least && (cuts[i] = n));
     }
-    return { index, cuts };
+    return { index: index.slice(0, n), cuts };
   }
 }
 

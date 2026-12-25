@@ -6,7 +6,7 @@ import { Crew } from "./crew.ts";
 import { Block } from "./gpu/reflect.ts";
 import type { Buffer, Gpu, Pass, Pipeline, Texture, VertexLayout } from "./gpu/types.ts";
 import { CUTS, MAX_MATS, MAX_PARTS, STRIDE, T } from "./kit.ts";
-import type { MeshData, Model } from "./kit.ts";
+import type { MeshData, Model, Sight } from "./kit.ts";
 import { ident, invert, lookAt, mul, ortho, perspective, rgb } from "./math.ts";
 import type { M4, P3 } from "./math.ts";
 import { ENGINE } from "./shaders.ts";
@@ -62,13 +62,13 @@ export interface Scene {
   hit: number;
   fade: number;
   chill: number;
-  /** Nothing large is moving: last frame's shadows will do for a moment. */
-  calm: boolean;
+  /** What has changed since the last picture: next to nothing, some of it, or everything. */
+  motion: "none" | "some" | "cut";
 }
 
 export interface Mesh { vertices: Buffer; index: Buffer; count: number; cuts: number[]; paint: Block; open: Texture; thin: boolean }
 
-const SHADOW = 2048, NEAR = 0.8, FAR = 90, GLOW = 11, MAX_SPRITES = 4096;
+const NEAR = 0.8, FAR = 90, GLOW = 11, MAX_SPRITES = 4096;
 export const SPRITE_FLOATS = 12;
 /** Samples per pixel that solid things are drawn with. WebGPU knows no other number. */
 export const MANY = 4;
@@ -94,7 +94,7 @@ export class Renderer {
   focus = 26;
   aperture = 0.5;
   /** 0 low, 1 medium, 2 high. */
-  quality = 2;
+  quality: 0 | 1 | 2 = 2;
   /** Most pixels to draw, however many the screen has. */
   budget = 2.4e6;
   time = 0;
@@ -131,10 +131,19 @@ export class Renderer {
   private look = new Block(ENGINE.final.structs.get("Look")!);
   /** The light's view when the shadow map was last drawn. */
   private shadowVP: M4 = ident();
-  /** Frames since anything moved. */
+  /** Frames since anything moved, and frames drawn at all. */
   private rest = 0;
+  private beat = 0;
+  /** Nothing is left from the last picture that this one could use. */
+  private stale = true;
+  /** The model asked for last to be looked at closely. */
+  private near: string | null = null;
 
-  constructor(readonly gpu: Gpu, worker: string, private models: Record<string, Model>) {
+  /**
+   * `sight` is for small screens. It says how models are looked at, so that they are built with no more detail than can be seen there,
+   * and whatever is soft about the picture is drawn smaller and in turns as well.
+   */
+  constructor(readonly gpu: Gpu, worker: string, private models: Record<string, Model>, private sight?: Sight) {
     const solid = { buffers: [MESH], targets: ["hdr"], depth: { write: true, test: true }, samples: MANY } as const, caster = { buffers: [MESH], fs: null, depth: { write: true, test: true, bias: [3, 1.5] } } as const, E = ENGINE;
     this.pipes = {
       scene: gpu.pipeline({ shader: E.scene, ...solid, cull: true }), sceneThin: gpu.pipeline({ shader: E.scene, ...solid }), cut: gpu.pipeline({ shader: E.sceneCut, ...solid }),
@@ -145,11 +154,16 @@ export class Renderer {
     };
     this.shards.set("seeds", SEEDS.flatMap((s) => [...s, 0]));
     this.body.set("parts", STILL);
-    this.shadowMap = gpu.texture({ size: [SHADOW, SHADOW], format: "depth", filter: "compare" });
+    const side = sight ? 1024 : 2048;
+    this.shadowMap = gpu.texture({ size: [side, side], format: "depth", filter: "compare" });
     this.glow = gpu.texture({ size: [GLOW, GLOW], format: "rgba16f" });
     this.clouds = gpu.texture({ size: [192, 192], format: "rgba8", dim: "cube", mips: true });
     this.sparks = gpu.buffer("vertex", MAX_SPRITES * SPRITE_FLOATS * 4);
     this.crew = new Crew(worker);
+  }
+  /** Drawn for a small screen. */
+  get small() {
+    return !!this.sight;
   }
   /** True while models are still being built. */
   get busy() {
@@ -160,29 +174,51 @@ export class Renderer {
 
   /** Noise for the shaders. Nothing can be drawn before it is there. */
   protected async volumes() {
-    const make = async (name: string) => this.gpu.texture({ size: [64, 64, 64], format: "rgba8", dim: "3d", mips: true, repeat: true, data: await this.crew.ask<Uint8Array>(name, true) });
+    const make = async (name: string) => this.gpu.texture({ size: [64, 64, 64], format: "rgba8", dim: "3d", mips: true, repeat: true, data: await this.crew.ask<Uint8Array>({ key: name, name }, true) });
     [this.noise, this.crack] = await Promise.all([make("#fbm"), make("#crack")]);
   }
   /** Builds a model in a worker once; `now` moves it to the front of the line. */
   load(name: string, now = false): Promise<void> {
-    if (this.meshes.has(name)) return Promise.resolve();
-    const old = this.asked.get(name);
+    return this.make(name, name, now, this.sight);
+  }
+  private make(key: string, name: string, now: boolean, sight?: Sight): Promise<void> {
+    const old = this.asked.get(key);
     if (old) {
-      if (now) this.crew.hurry(name);
+      if (now) this.crew.hurry(key);
       return old;
     }
-    const job = this.crew.ask(name, now).then((d) => this.upload(name, d));
-    this.asked.set(name, job);
+    const job = this.crew.ask({ key, name, sight }, now).then((d) => this.upload(key, name, d));
+    this.asked.set(key, job);
     return job;
   }
-  private upload(name: string, d: MeshData) {
+  /** The mesh to draw where a model fills the screen. Until the one with all its detail is there, that is the usual one. */
+  closeup(name: string): string {
+    const key = `${name} close`;
+    if (!this.sight) return name;
+    if (this.near !== key) {
+      // They are large, so there is only ever one.
+      if (this.near) this.forget(this.near);
+      this.near = key;
+      void this.make(key, name, true).then(() => this.near !== key && this.forget(key));
+    }
+    return this.meshes.has(key) ? key : name;
+  }
+  private forget(key: string) {
+    const m = this.meshes.get(key);
+    // One that is still being built is let go of as soon as it arrives.
+    if (!m) return;
+    for (const r of [m.vertices, m.index, m.open]) this.gpu.drop(r);
+    this.meshes.delete(key);
+    this.asked.delete(key);
+  }
+  protected upload(key: string, name: string, d: MeshData) {
     const { gpu } = this, paint = new Block(ENGINE.scene.structs.get("Paint")!), mats = Object.values(this.models[name]!.mats), a = new Float32Array(MAX_MATS * 4), b = new Float32Array(MAX_MATS * 4);
     mats.forEach((m, i) => {
       a.set([...rgb(m.c), m.r], i * 4);
       b.set([m.m ?? 0, m.t, m.g ?? 1, m.s ?? 1], i * 4);
     });
     paint.set("a", a).set("b", b).set("aoMin", d.min).set("aoSize", [d.max[0] - d.min[0], d.max[1] - d.min[1], d.max[2] - d.min[2]]);
-    this.meshes.set(name, {
+    this.meshes.set(key, {
       vertices: gpu.buffer("vertex", new Uint8Array(d.verts)), index: gpu.buffer("index", d.index), count: d.index.length, cuts: d.cuts, paint,
       open: gpu.texture({ size: d.aoSize, format: "rgba8", dim: "3d", data: d.ao }), thin: mats.some((m) => m.t === T.leaf || m.t === T.canvas),
     });
@@ -192,14 +228,14 @@ export class Renderer {
     this.W = W;
     this.H = H;
     const { gpu } = this, dpr = Math.min(2, devicePixelRatio || 1, Math.sqrt(this.budget / (W * H))), w = Math.max(2, Math.round(W * dpr)), h = Math.max(2, Math.round(H * dpr));
+    this.stale = true;
     if (w === this.w && h === this.h && this.msaa) return this.aim();
-    this.rest = 0;
     this.w = w;
     this.h = h;
     gpu.resize(w, h);
     if (this.msaa) for (const t of [this.msaa.color, this.msaa.depth, this.resolved, this.depth, this.mid, this.hdr, this.mist, this.hush, this.soft, ...this.chain, ...this.ups]) gpu.drop(t);
     // Few samples do where pixels are small.
-    const size = [w, h] as const, samples = gpu.kind === "webgpu" || (this.quality && dpr < 1.3) ? MANY : 2, hdr = () => gpu.texture({ size, format: "hdr" });
+    const size = [w, h] as const, samples = gpu.kind === "webgpu" || (this.quality && dpr < 1.3 && !this.sight) ? MANY : 2, hdr = () => gpu.texture({ size, format: "hdr" });
     this.msaa = { color: gpu.texture({ size, format: "hdr", samples }), depth: gpu.texture({ size, format: "depth", samples }) };
     this.resolved = hdr();
     this.depth = gpu.texture({ size, format: "depth", filter: "nearest" });
@@ -207,7 +243,7 @@ export class Renderer {
     this.hdr = hdr();
     // Mist, occlusion, blur and bloom are soft by nature: they keep one size however sharp the picture is.
     const small = (pixels: number): [number, number] => {
-      const k = Math.min(0.5, Math.sqrt(pixels / (w * h)));
+      const k = Math.min(this.sight ? 0.36 : 0.5, Math.sqrt(pixels / (w * h)));
       return [Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))];
     };
     this.mist = gpu.texture({ size: small(0.3e6), format: "rgba16f" });
@@ -279,7 +315,7 @@ export class Renderer {
   /** Draws either the whole things or the cut ones: half built, in pieces, or mere blueprints. */
   private batch(p: Pass, draws: readonly Draw[], shadow: boolean) {
     // Pieces smaller than about a pixel are left out, and shadows can do without anything finer than the map resolves well.
-    const pixel = (2 * Math.tan(this.fov / 2) * this.eye[2]) / this.h, least = shadow ? 0.034 : pixel * 1.4, fine = CUTS.findLastIndex((c) => c <= least), { body, pipes } = this;
+    const pixel = (2 * Math.tan(this.fov / 2) * this.eye[2]) / this.h, least = shadow ? 70 / this.shadowMap.w : pixel * (this.sight ? 1.9 : 1.4), fine = CUTS.findLastIndex((c) => c <= least), { body, pipes } = this;
     let last = "", whole = true;
     // The shards of whatever is not in pieces are never looked at, but something has to be there.
     p.push("S", this.shards);
@@ -310,8 +346,10 @@ export class Renderer {
     gpu.fill(this.glow, s.glow);
     // The shadow map is just large enough for the scene from wherever the light stands.
     const K = s.key, view = lookAt([K[0] * 20, K[1] * 20, K[2] * 20], [0, 0, 0], Math.abs(K[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0]), [bx, by, bz] = this.bounds, reach = (r: number) => Math.abs(view[r]!) * bx + Math.abs(view[r + 4]!) * by + Math.abs(view[r + 8]!) * bz;
-    // A scene at rest changes so slowly that everything soft about it can take turns.
-    const rest = s.calm ? this.rest++ : (this.rest = 0), turn = (n: number) => rest < 2 || rest % 4 === n, fresh = turn(0), even = turn(1) || turn(3), odd = turn(2) || turn(0);
+    // A scene at rest changes so slowly that everything soft about it can take turns. On a small screen nobody can tell even while it moves.
+    const still = s.motion === "none", rest = still ? this.rest++ : (this.rest = 0), all = this.stale || s.motion === "cut" || (rest < 2 && !this.sight);
+    const turn = (this.sight ? this.beat++ : rest) % 4, fresh = all || turn % (still ? 4 : 2) === 0, even = all || turn % 2 === 1, odd = all || turn % 2 === 0;
+    this.stale = s.motion === "cut";
     if (fresh) this.shadowVP = mul(ortho(reach(0), reach(1), 8, 32), view);
     this.describe(s);
     lens.set("focus", this.focus).set("aperture", this.aperture).set("texel", [this.h / 900 / this.w, 1 / 900]);
@@ -334,12 +372,18 @@ export class Renderer {
       if (even) g.pass({ color: [{ tex: this.hush }] }, (p) => p.use(pipes.ssao).push("F", frame).bind("depth", this.depth).draw(3));
       if (odd) g.pass({ color: [{ tex: this.mist, clear: true }] }, (p) => this.haze(this.known(p).bind("depth", this.depth)));
       g.pass({ color: [{ tex: this.mid }, { tex: this.hdr }] }, (p) => p.use(pipes.merge).push("F", frame).bind("scene", this.resolved).bind("mist", this.mist).bind("hush", this.hush).bind("depth", this.depth).draw(3));
-      g.pass({ color: [{ tex: this.hdr }] }, (p) => this.panes(this.known(p).bind("depth", this.depth).bind("scene", this.mid)));
-      // The distance goes out of focus first, so that sparks flying in front of it stay sharp.
-      if (even) g.pass({ color: [{ tex: this.soft }] }, (p) => p.use(pipes.bokeh).push("F", frame).push("L", lens).bind("tex", this.hdr).bind("depth", this.depth).draw(3));
+      const panes = (p: Pass) => this.panes(this.known(p).bind("depth", this.depth).bind("scene", this.mid)), blur = even && this.quality;
+      if (blur) {
+        g.pass({ color: [{ tex: this.hdr }] }, panes);
+        g.pass({ color: [{ tex: this.soft }] }, (p) => p.use(pipes.bokeh).push("F", frame).push("L", lens).bind("tex", this.hdr).bind("depth", this.depth).draw(3));
+      }
       g.pass({ color: [{ tex: this.hdr }] }, (p) => {
-        p.use(pipes.focus).push("F", frame).push("L", lens).bind("tex", this.soft).bind("depth", this.depth).draw(3);
-        this.air(this.known(p));
+        // Every pass moves the whole picture in and out of the chip's own memory, so glass gets one of its own only if the blur has to see it.
+        if (blur) this.known(p).bind("depth", this.depth);
+        else panes(p), p.mesh([]);
+        // The distance goes out of focus first, so that sparks flying in front of it stay sharp.
+        if (this.quality) p.use(pipes.focus).push("L", lens).bind("tex", this.soft).draw(3);
+        this.air(p);
         if (s.spriteCount) p.use(pipes.sprite).mesh([this.sparks]).draw(4, s.spriteCount);
       });
       if (odd) this.bloom(g, step);
