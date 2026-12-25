@@ -1,11 +1,11 @@
 /** The engine as this city uses it: with a sky full of clouds, a vessel of glass, sand, mist and people. */
-import { Block, MANY, MESH, Renderer } from "@leeabc/engine";
+import { Block, MANY, MESH, Renderer, Swarm } from "@leeabc/engine";
 import type { Buffer, Gpu, Pass, Pipeline, Scene, Texture, VertexLayout } from "@leeabc/engine";
 import { norm } from "@leeabc/engine/math";
 import type { P3 } from "@leeabc/engine/math";
 import { SAND_Z, vessel } from "./glass.ts";
 import { MODELS } from "./models.ts";
-import { BACKDROP, OWN } from "./shaders.ts";
+import { BACKDROP, GRAINS, OWN } from "./shaders.ts";
 
 export type { Draw } from "@leeabc/engine";
 export interface Frame extends Scene {
@@ -15,6 +15,8 @@ export interface Frame extends Scene {
   wounds: [number, number, number, number][];
   /** Strength of the northern lights in each colour, seen only at night. */
   aura: P3;
+  /** Which cells of the seven by nine have a house in them, row by row. */
+  full: Float32Array;
   /** False for a portrait of one building on its own, without glass, sand or mist. */
   vessel: boolean;
 }
@@ -24,7 +26,15 @@ const MAX_FOLK = 128;
 const PEOPLE: VertexLayout = { stride: FOLK_FLOATS * 4, instanced: true, attributes: [[4, "float32x4", 0], [5, "float32x4", 16], [6, "float32x4", 32], [7, "float32x4", 48], [8, "float32x4", 64]] };
 const PANE: VertexLayout = { stride: 24, attributes: [[0, "float32x3", 0], [1, "float32x3", 12]] };
 
+/** Room for grains on a machine on a desk and on one in the hand. */
+const DESK = 262144, HAND = 65536;
+
 export class Engine extends Renderer {
+  /** Sand and sparks by the thousand. */
+  readonly swarm: Swarm;
+  private world = new Block(GRAINS.drift.structs.get("World")!);
+  private last = 0;
+  private small = matchMedia("(pointer: coarse)").matches;
   private backdrop!: Texture;
   private own: Record<"clouds" | "back" | "folk" | "folkCaster" | "sand" | "grain" | "mist" | "glass" | "far", Pipeline>;
   private folk: Buffer;
@@ -42,6 +52,7 @@ export class Engine extends Renderer {
       far: gpu.pipeline({ shader: O.far, buffers: [PANE], ...solid, depth: { write: false, test: true }, blend: "add" }),
       mist: gpu.pipeline({ shader: O.mist, targets: ["rgba16f"] }), glass: gpu.pipeline({ shader: O.glass, buffers: [PANE], targets: ["hdr"] }), grain: gpu.pipeline({ shader: O.grain, targets: ["hdr"], blend: "over", strip: true }),
     };
+    this.swarm = new Swarm(gpu, GRAINS, this.small ? HAND : DESK);
     this.folk = gpu.buffer("vertex", MAX_FOLK * FOLK_FLOATS * 4);
     const { v, index } = vessel();
     this.wall = { vertices: gpu.buffer("vertex", v), index: gpu.buffer("index", index), count: index.length };
@@ -75,6 +86,14 @@ export class Engine extends Renderer {
     this.draw(f);
   }
 
+  protected override sums(g: Gpu) {
+    // Portraits are taken between two pictures of the city, and time stands still for them.
+    if (!this.now.vessel) return;
+    const dt = Math.min(0.05, Math.max(0, this.time - this.last)), [gx, gy] = this.now.sand.g;
+    this.last = this.time;
+    this.swarm.share = [0.25, 0.6, 1][this.quality]! * (this.small ? 0.3 : 1);
+    this.swarm.advance(g, dt, [gx, gy, 0], { W: this.world.set("cells", this.now.full) });
+  }
   private people(p: Pass, pipe: Pipeline) {
     const m = this.meshes.get("folk"), n = this.now.folkCount;
     if (m && n) p.use(pipe).push("P", m.paint).mesh([m.vertices, this.folk], m.index).draw(m.count, n);
@@ -99,6 +118,8 @@ export class Engine extends Renderer {
     if (this.now.vessel) p.use(this.own.glass).push("H", this.hall).mesh([this.wall.vertices], this.wall.index).draw(this.wall.count);
   }
   protected override air(p: Pass) {
-    if (this.now.vessel && this.now.sand.flow > 0) p.use(this.own.grain).push("H", this.hall).draw(4, [900, 1800, 3000][this.quality]!);
+    if (!this.now.vessel) return;
+    if (this.now.sand.flow > 0) p.use(this.own.grain).push("H", this.hall).draw(4, [900, 1800, 3000][this.quality]!);
+    this.swarm.draw(p);
   }
 }

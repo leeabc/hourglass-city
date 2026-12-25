@@ -8,14 +8,14 @@
 
 [![Deploy](https://github.com/leeabc/hourglass-city/actions/workflows/deploy.yml/badge.svg)](https://github.com/leeabc/hourglass-city/actions/workflows/deploy.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)
-![WebGL2](https://img.shields.io/badge/WebGL2-手寫引擎-990000)
+![WebGPU + WebGL2](https://img.shields.io/badge/WebGPU_+_WebGL2-手寫引擎-990000)
 ![Runtime dependencies](https://img.shields.io/badge/執行期依賴-0-2ea44f)
 
 ![白天的沙漏城](docs/day.jpg)
 
 </div>
 
-> **English** — A roguelike city builder inside an hourglass. Build by day; at dusk the glass turns over and everything falls. The further a building falls the brighter it shines, and too far smashes it. Hand-written WebGL2 renderer, procedurally built models, synthesised sound, no runtime dependencies, one self-contained HTML file. The interface is in Traditional Chinese.
+> **English** — A roguelike city builder inside an hourglass. Build by day; at dusk the glass turns over and everything falls. The further a building falls the brighter it shines, and too far smashes it. Hand-written renderer for WebGPU and WebGL2, kept as a package of its own, procedurally built models, synthesised sound, no runtime dependencies, one self-contained HTML file. The interface is in Traditional Chinese.
 
 ## 目錄
 
@@ -88,7 +88,7 @@
 
 ## 技術架構
 
-執行期零依賴、零外部請求。模型、材質、天空與聲音都由程式碼產生，唯一的素材是三套只留用到字元的字型；全部打包進一個約 1 MB 的 `index.html`，直接用瀏覽器開檔案也能玩。
+執行期零依賴、零外部請求。模型、材質、天空與聲音都由程式碼產生，唯一的素材是三套只留用到字元的字型；全部打包進一個約 1.2 MB 的 `index.html`，直接用瀏覽器開檔案也能玩。
 
 ```mermaid
 flowchart LR
@@ -97,8 +97,11 @@ flowchart LR
   director --> stage[view/ 場景、居民、特效]
   director --> hud[view/hud.ts 介面]
   director --> audio[audio.ts 合成音效與配樂]
-  stage --> engine[gfx/engine.ts WebGL2]
+  stage --> gfx[gfx/ 天空、玻璃、沙、居民的畫法]
+  gfx --> engine[packages/engine 渲染引擎]
   worker[gfx/worker.ts 建模執行緒] --> engine
+  engine --> webgpu[WebGPU]
+  engine --> webgl[WebGL2]
 ```
 
 | 路徑 | 內容 |
@@ -107,12 +110,15 @@ flowchart LR
 | `src/content.ts` | 建築、法則、異象、祕密，以及所有決定手感的數字 |
 | `src/director.ts` | 把規則回報的事件排成演出 |
 | `src/view/` | 場景、居民、粒子與魔法、碎片、介面 |
-| `src/gfx/` | 渲染引擎、著色器、建模工具組與所有模型 |
+| `src/gfx/` | 沙漏城專屬的畫法與著色器，以及所有模型 |
+| `packages/engine/` | [`@leeabc/engine`](packages/engine/README.md)：不認識沙漏城的渲染引擎，可以拿去做別的遊戲 |
 | `src/audio.ts` | Web Audio 即時合成的音效與配樂 |
 
 每一格畫面依序經過：陰影圖 → MSAA 場景 → 環境光遮蔽與體積霧 → 玻璃折射 → 景深 → 粒子 → 泛光 → 調色。靜止時，陰影、遮蔽、霧與泛光輪流更新；解析度與特效量會依裝置的 GPU 自動調整，以維持每秒 60 格為優先。
 
-**瀏覽器需求**：支援 WebGL2 與 `EXT_color_buffer_float`。已在 Chrome 與 WebKit（Safari 的核心）上測試。
+沙粒與火花由顯示卡自己產生、移動與繪製，最多同時 262,144 顆（手機 65,536 顆）。用 WebGPU 時，每一顆都會撞上玻璃、落在屋頂上彈開。
+
+**瀏覽器需求**：WebGPU，或 WebGL2 加 `EXT_color_buffer_float`。Chrome 用 WebGPU；Safari 的 WebGPU 目前比較慢，所以用 WebGL2；WebGPU 不能用時會自動換成 WebGL2。網址加上 `?gpu=webgl2` 或 `?gpu=webgpu` 可以指定。已在 Chrome 與 WebKit（Safari 的核心）上測試。
 
 ## 開發
 
@@ -130,8 +136,10 @@ open dist/index.html # macOS；其他系統直接用瀏覽器開啟
 | --- | --- |
 | `bun run build` | 打包成單一檔案 `dist/index.html` |
 | `bun run check` | 型別檢查 |
-| `bun test` | 規則與模型的測試 |
+| `bun test` | 規則、模型與著色器的測試 |
 | `bun run sim` | 讓不同實力的機器人各玩數千局，用來校準難度 |
+| `bun run shaders` | 改過著色器後，由 WGSL 重新產生 WebGL2 用的 GLSL（需要 `cargo install naga-cli`） |
+| `bun run example` | 打包只用引擎的範例場景 `dist/example.html` |
 | `scripts/fonts.sh` | 新增文字後，重新產生只含用到字元的字型（需要 Python 3 與網路） |
 
 ## 部署

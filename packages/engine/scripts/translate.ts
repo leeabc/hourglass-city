@@ -8,6 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Shader } from "../src/gpu/reflect.ts";
+import { fingerprint } from "./fingerprint.ts";
 
 /**
  * naga writes every loop as `while (true)`. Browsers guard loops that might never end in a way that keeps them from being unrolled, which makes
@@ -28,7 +29,8 @@ if (!from || !to) throw new Error("usage: bun translate.ts <module> <output>");
 const { SHADERS } = (await import(from)) as { SHADERS: Record<string, Shader> }, dir = await mkdtemp(join(tmpdir(), "shaders-")), out: Record<string, string> = {};
 try {
   for (const s of Object.values(SHADERS)) {
-    if (s.code.includes("@compute")) continue;
+    // WebGL2 cannot compute, nor draw what was computed.
+    if (/@compute|var<storage/.test(s.code)) continue;
     const file = join(dir, `${s.name}.wgsl`);
     await Bun.write(file, s.code);
     for (const [, stage, entry] of s.code.matchAll(/@(vertex|fragment)\s+fn\s+(\w+)/g)) for (const screen of stage === "vertex" ? [false, true] : [false]) {
@@ -48,5 +50,5 @@ try {
 } finally {
   await rm(dir, { recursive: true, force: true });
 }
-await Bun.write(to, `/** Made by \`bun run shaders\` from the WGSL. Do not edit. */\nexport const GLSL: Record<string, string> = ${JSON.stringify(out, null, 1)};\n`);
+await Bun.write(to, `/** Made by \`bun run shaders\` from the WGSL. Do not edit. */\nexport const MADE_FROM = "${fingerprint(SHADERS)}";\nexport const GLSL: Record<string, string> = ${JSON.stringify(out, null, 1)};\n`);
 console.log(`${Object.keys(out).length} stages, ${Math.round(JSON.stringify(out).length / 1024)} KB`);

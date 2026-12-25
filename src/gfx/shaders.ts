@@ -1,5 +1,5 @@
 /** What only this city needs to draw: its sky, the glass, the sand, the mist between, and the people. The rest comes with the engine. */
-import { CRACK, DEPTH, ENGINE, FRAME, FULL, HEAD, LIGHT, library, NOISE, PAINT, SHADOW, SKY } from "@leeabc/engine";
+import { CRACK, DEPTH, ENGINE, FRAME, FULL, HEAD, LIGHT, library, NOISE, PAINT, SHADOW, SKY, swarmShaders } from "@leeabc/engine";
 import { WAIST } from "./glass.ts";
 import { HIPS, WEARERS, stuff } from "./models/scenery.ts";
 
@@ -173,6 +173,19 @@ fn behind(uv: vec2f) -> vec3f { return textureSampleLevel(scene, lin, uv, 0.).rg
 const FAR = `${HEAD}${FRAME}${SKY}${PANE}
 @fragment fn fs(v: V) -> @location(0) vec4f { let N = -normalize(v.nrm); let V_ = normalize(F.eye - v.pos); let nv = dot(N, V_); if (nv < 0.) { discard; } return vec4f(enc(sky(normalize(F.spin * reflect(-V_, N)), 2.5) * pow(1. - nv, 4.6) * .35), 1.); }`;
 
+/** What grains bounce off: the houses, the glass, and the plate at either end. */
+const WORLD = `${WAIST}
+struct World { cells: array<vec4f, 16> }
+@group(1) @binding(0) var<uniform> W: World;
+fn meet(p: ptr<function, vec3f>, v: ptr<function, vec3f>, bounce: f32) { var a = *p; var b = *v; let c = floor(a.x + 3.5); let r = floor(a.y + 4.5);
+  if (abs(a.z) < .45 && c >= 0. && c < 7. && r >= 0. && r < 9.) { let i = u32(c + r * 7.); if (W.cells[i / 4u][i % 4u] > .5) { let l = a.xy - vec2f(c - 3., r - 4.); let away = (roll() - .5) * abs(b.y) * .7;
+    if (abs(l.y) > abs(l.x)) { a.y = r - 4. + sign(l.y) * .501; b = vec3f(b.x * .7 + away, -b.y * bounce, b.z + roll() * .5); } else { a.x = c - 3. + sign(l.x) * .501; b.x = -b.x * bounce; } } }
+  let w = waist(a.y) - .06; let e = sqrt((a.x * a.x) / (w.x * w.x) + (a.z * a.z) / (w.y * w.y)); if (e > 1.) { a = vec3f(a.x / e, a.y, a.z / e); let n = normalize(vec3f(a.x / (w.x * w.x), 0., a.z / (w.y * w.y))); b -= n * dot(b, n) * (1. + bounce); }
+  if (abs(a.y) > 4.46) { a.y = sign(a.y) * 4.46; b = vec3f(b.x * .6, -b.y * bounce, b.z * .6); }
+  *p = a; *v = b; }
+`;
+export const GRAINS = swarmShaders(WORLD);
+
 export const OWN = library({ clouds: CLOUDS, back: BACK, folk: FOLK_DRESSED, folkCaster: FOLK, sand: SAND, grain: GRAIN, mist: MIST, glass: GLASS, far: FAR });
-/** Everything the game draws with, for \`bun run shaders\`. */
-export const SHADERS = { ...ENGINE, ...OWN };
+/** Everything the game draws with, for `bun run shaders`. */
+export const SHADERS = { ...ENGINE, ...OWN, ...GRAINS };

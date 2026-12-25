@@ -7,4 +7,6 @@ export type { Mat, MeshData, Model, Part, V2, V3 } from "./kit.ts";
 export { Pace } from "./pace.ts";
 export { MANY, MESH, Renderer, SEEDS, SPRITE_FLOATS } from "./renderer.ts";
 export type { Draw, Light, Scene } from "./renderer.ts";
+export { Swarm, swarmShaders } from "./swarm.ts";
+export type { Burst } from "./swarm.ts";
 export { CRACK, DEPTH, ENGINE, FRAME, FULL, HEAD, LIGHT, library, NOISE, PAINT, SHADOW, SKY } from "./shaders.ts";

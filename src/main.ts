@@ -14,16 +14,19 @@ import { colX, meshOf, rowY, Stage } from "./view/stage.ts";
 
 /** The renderer needs WebGPU or at least WebGL2; without them there is no game to show. */
 function needGpu(e: unknown): never {
-  $("#screen").innerHTML = `<div class="boot"><h1>沙漏城</h1><p>這個遊戲需要 WebGL2。請換一個比較新的瀏覽器，或打開硬體加速。</p></div>`;
+  $("#screen").innerHTML = `<div class="boot"><h1>沙漏城</h1><p>這個遊戲需要 WebGPU 或 WebGL2。請換一個比較新的瀏覽器，或打開硬體加速。</p></div>`;
   throw e;
 }
 let stage: Stage;
 try {
   const canvas = $<HTMLCanvasElement>("#stage"), only = new URLSearchParams(location.search).get("gpu");
-  // `?gpu=webgl2` holds the game to the older way of drawing, to compare the two.
-  const gpu = await openGpu(canvas, GLSL, only === "webgl2" ? only : undefined);
+  // `?gpu=webgl2` or `?gpu=webgpu` holds the game to one way of drawing: to compare the two, and for machines the newer one fails on.
+  const gpu = await openGpu(canvas, GLSL, only === "webgl2" || only === "webgpu" ? only : undefined);
   // The run is saved, so starting over loses nothing.
-  void gpu.lost.then(() => location.reload());
+  void gpu.lost.then((how) => {
+    if (gpu.kind === "webgpu" && (how === "refused" || performance.now() < 20_000)) location.search = "?gpu=webgl2";
+    else location.reload();
+  });
   stage = new Stage(canvas, gpu);
 } catch (e) {
   needGpu(e);

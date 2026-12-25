@@ -1,6 +1,6 @@
 /** The same promises kept with WebGL2, for wherever WebGPU is missing. Shaders arrive as GLSL that `scripts/translate.ts` made of the WGSL. */
 import type { Binding, Block, Field } from "./reflect.ts";
-import type { Buffer, Format, Gpu, Pass, PassDesc, Pipeline, PipelineDesc, Resource, Target, Texture, TextureDesc, VertexLayout } from "./types.ts";
+import type { Buffer, Format, Gpu, Loss, Pass, PassDesc, Pipeline, PipelineDesc, Resource, Target, Texture, TextureDesc, VertexLayout } from "./types.ts";
 import { shrink } from "./mips.ts";
 
 interface GlTexture extends Texture { tex: WebGLTexture | null; rb: WebGLRenderbuffer | null; target: number }
@@ -10,7 +10,7 @@ interface GlPipeline extends Pipeline {
   /** Textures the program really uses, and the units they go to. */
   textures: { b: Binding; unit: number }[];
   /** Fields of uniform blocks it really uses: where they go, how they are sent, and the number of the change sent last. */
-  fields: { block: string; index: number; at: WebGLUniformLocation; send: (at: WebGLUniformLocation, from: Float32Array) => void; seen: number }[];
+  fields: { block: string; index: number; at: WebGLUniformLocation; send: (at: WebGLUniformLocation, b: Block) => void; seen: number }[];
   mode: number;
 }
 
@@ -18,7 +18,7 @@ const ATTRIBUTES = { float32x3: [3, "FLOAT", false], float32x4: [4, "FLOAT", fal
 
 export class WebGL implements Gpu {
   readonly kind = "webgl2";
-  readonly lost: Promise<unknown>;
+  readonly lost: Promise<Loss>;
   readonly screen: GlTexture;
   private gl: WebGL2RenderingContext;
   private ids = 1;
@@ -34,11 +34,12 @@ export class WebGL implements Gpu {
     this.gl = gl;
     // Asking for the context back is what makes the browser say when it has gone for good.
     canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
-    this.lost = new Promise((gone) => canvas.addEventListener("webglcontextrestored", gone));
+    this.lost = new Promise((tell) => canvas.addEventListener("webglcontextrestored", () => tell("gone")));
     this.formats = {
       hdr: [gl.R11F_G11F_B10F, gl.RGB, gl.FLOAT], rgba16f: [gl.RGBA16F, gl.RGBA, gl.FLOAT], rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE], depth: [gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT],
     };
     this.screen = { id: 0, w: canvas.width, h: canvas.height, desc: { size: [1, 1], format: "screen" }, tex: null, rb: null, target: gl.TEXTURE_2D };
+    gl.clearColor(0, 0, 0, 1);
     // Drawing upside down, as WebGPU's rows demand, turns every triangle round.
     gl.frontFace(gl.CW);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -155,20 +156,21 @@ export class WebGL implements Gpu {
     return { id: this.ids++, desc, p, textures, fields, mode: desc.strip ? gl.TRIANGLE_STRIP : gl.TRIANGLES };
   }
   /** How one field of a block reaches the program. */
-  private sender({ offset, width, count, mat3 }: Field): GlPipeline["fields"][number]["send"] {
+  private sender({ offset, width, count, mat3, whole }: Field): GlPipeline["fields"][number]["send"] {
     const gl = this.gl, from = offset >> 2;
     if (mat3) {
       const tight = new Float32Array(9);
-      return (at, f) => {
+      return (at, { f }) => {
         for (let i = 0; i < 9; i++) tight[i] = f[from + i + Math.floor(i / 3)]!;
         gl.uniformMatrix3fv(at, false, tight);
       };
     }
     const n = width * count;
-    if (width === 16) return (at, f) => gl.uniformMatrix4fv(at, false, f, from, n);
-    if (width === 4) return (at, f) => gl.uniform4fv(at, f, from, n);
+    if (width === 16) return (at, { f }) => gl.uniformMatrix4fv(at, false, f, from, n);
+    if (width === 4) return (at, { f }) => gl.uniform4fv(at, f, from, n);
     if (count > 1) throw new Error("arrays in uniform blocks have to be of vec4f or mat4x4f");
-    return width === 3 ? (at, f) => gl.uniform3fv(at, f, from, n) : width === 2 ? (at, f) => gl.uniform2fv(at, f, from, n) : (at, f) => gl.uniform1f(at, f[from]!);
+    if (whole) return (at, { u }) => gl.uniform1ui(at, u[from]!);
+    return width === 3 ? (at, { f }) => gl.uniform3fv(at, f, from, n) : width === 2 ? (at, { f }) => gl.uniform2fv(at, f, from, n) : (at, { f }) => gl.uniform1f(at, f[from]!);
   }
 
   private framebuffer(color: readonly (Target | undefined)[], depth?: Texture): WebGLFramebuffer | null {
@@ -253,7 +255,7 @@ export class WebGL implements Gpu {
       const block = blocks.get(f.block);
       if (!block) throw new Error(`${desc.shader.name}: nothing pushed for ${f.block}`);
       const stamp = block.stamps[f.index]!;
-      if (f.seen !== stamp) (f.seen = stamp), f.send(f.at, block.f);
+      if (f.seen !== stamp) (f.seen = stamp), f.send(f.at, block);
     }
     for (const { b, unit } of p.textures) {
       const t = bound.get(b.name) as GlTexture | undefined;

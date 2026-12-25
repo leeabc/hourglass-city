@@ -1,6 +1,6 @@
 /** The real thing. Bind groups are made on first use and kept; uniform blocks live in one buffer and are told apart by offset. */
 import type { Binding, Block, Shader } from "./reflect.ts";
-import type { Buffer, Format, Gpu, Pass, PassDesc, Pipeline, PipelineDesc, Resource, Target, Texture, TextureDesc } from "./types.ts";
+import type { Buffer, Format, Gpu, Loss, Pass, PassDesc, Pipeline, PipelineDesc, Resource, Target, Texture, TextureDesc } from "./types.ts";
 import { shrink } from "./mips.ts";
 
 interface GpuTex extends Texture { tex: GPUTexture; views: Map<string, GPUTextureView> }
@@ -24,7 +24,7 @@ struct V { @builtin(position) at: vec4f, @location(0) uv: vec2f }
 
 export class WebGPU implements Gpu {
   readonly kind = "webgpu";
-  readonly lost: Promise<unknown>;
+  readonly lost: Promise<Loss>;
   readonly screen: GpuTex;
   private ids = 1;
   private formats: Record<Format, GPUTextureFormat>;
@@ -44,12 +44,17 @@ export class WebGPU implements Gpu {
   static async open(canvas: HTMLCanvasElement) {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) return null;
-    const packed = adapter.features.has("rg11b10ufloat-renderable"), device = await adapter.requestDevice({ requiredFeatures: packed ? ["rg11b10ufloat-renderable"] : [] }), context = canvas.getContext("webgpu");
+    const packed = adapter.features.has("rg11b10ufloat-renderable");
+    // Some browsers have an adapter to show but no device to give.
+    const device = await adapter.requestDevice({ requiredFeatures: packed ? ["rg11b10ufloat-renderable"] : [] }).catch(() => null), context = device && canvas.getContext("webgpu");
     return context && new WebGPU(canvas, device, context, packed);
   }
   private constructor(private canvas: HTMLCanvasElement, readonly device: GPUDevice, context: GPUCanvasContext, packed: boolean) {
     this.context = context;
-    this.lost = device.lost;
+    this.lost = new Promise((tell) => {
+      void device.lost.then(() => tell("gone"));
+      device.addEventListener("uncapturederror", () => tell("refused"));
+    });
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device, format, alphaMode: "opaque" });
     this.formats = { hdr: packed ? "rg11b10ufloat" : "rgba16float", rgba16f: "rgba16float", rgba8: "rgba8unorm", r8: "r8unorm", depth: "depth24plus", screen: format };
@@ -210,7 +215,7 @@ export class WebGPU implements Gpu {
   pass(d: PassDesc, f: (p: Pass) => void) {
     const e = this.encoder!, side = (t: Target) => t.tex === this.screen ? this.context.getCurrentTexture().createView() : t.face === undefined ? this.view(t.tex as GpuTex) : this.view(t.tex as GpuTex, { dimension: "2d", baseArrayLayer: t.face, arrayLayerCount: 1, baseMipLevel: 0, mipLevelCount: 1 }, `face${t.face}`), first = (d.color?.[0] ?? d.depth)!.tex;
     const p = e.beginRenderPass({
-      colorAttachments: (d.color ?? []).map((c) => ({ view: side(c), loadOp: c.clear ? "clear" as const : "load" as const, storeOp: c.resolve ? "discard" as const : "store" as const, ...(c.resolve ? { resolveTarget: this.view(c.resolve as GpuTex) } : {}) })),
+      colorAttachments: (d.color ?? []).map((c) => ({ view: side(c), clearValue: [0, 0, 0, 1], loadOp: c.clear ? "clear" as const : "load" as const, storeOp: c.resolve ? "discard" as const : "store" as const, ...(c.resolve ? { resolveTarget: this.view(c.resolve as GpuTex) } : {}) })),
       ...(d.depth ? { depthStencilAttachment: { view: side(d.depth), depthLoadOp: d.depth.clear ? "clear" as const : "load" as const, depthClearValue: 1, depthStoreOp: "store" as const } } : {}),
     });
     if (d.rows) p.setScissorRect(0, d.rows[0], first.w, d.rows[1]);

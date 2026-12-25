@@ -134,8 +134,8 @@ export const WOUNDS: P3[] = [[-2.5, -2.7, 1.28], [2.2, 2.3, 1.42], [0.5, -1.0, 1
 export class Stage {
   readonly g: Engine;
   bodies = new Map<number, Body>();
-  readonly sparks = new Sparks();
-  readonly crowd = new Crowd(this.sparks);
+  readonly sparks: Sparks;
+  readonly crowd: Crowd;
   debris: Debris[] = [];
 
   /** Turn of the sky, radians. Gravity in the city follows from it. */
@@ -185,6 +185,8 @@ export class Stage {
   private bulbs = [new Bulb(false), new Bulb(true)] as const;
   private levels = { key: "", low: 0, high: 0 };
   private glow = new Float32Array(GLOW * GLOW * 4);
+  /** Where grains of sand find a roof. */
+  private full = new Float32Array(64);
   private cam = { x: 0, y: -2, d: 24, tilt: 1, vx: 0, vy: 0, vd: 0 };
   private pointer = { x: 0, y: 0, sx: 0, sy: 0 };
   private trauma = 0;
@@ -209,6 +211,8 @@ export class Stage {
   constructor(readonly canvas: HTMLCanvasElement, gpu: Gpu) {
     this.g = new Engine(gpu);
     this.pace = new Pace(this.g);
+    this.sparks = new Sparks(this.g.swarm);
+    this.crowd = new Crowd(this.sparks);
     window.addEventListener("pointermove", (e) => {
       this.pointer.x = (e.clientX / innerWidth) * 2 - 1;
       this.pointer.y = (e.clientY / innerHeight) * 2 - 1;
@@ -335,6 +339,7 @@ export class Stage {
     if (!b) return;
     b.rise = this.flow = 1;
     this.sparks.add({ look: "wisp", a: 0 });
+    this.sparks.grains({ at: [0, 0, 0], n: 64, slow: 0, fast: 1, life: 1, c: [0, 0, 0], size: 0.01 });
     this.sparks.update(0, this.gravity);
     this.render();
     b.rise = 9;
@@ -379,6 +384,7 @@ export class Stage {
     this.crowd.watch = this.hint ? colX(this.hint.c) : null;
     this.crowd.upright = this.floor > 0 && !this.follow ? Math.PI : 0;
     this.sparks.update(dt, g);
+    if (this.flow > 0) this.sparks.grains({ at: [0, 0, 0.1], n: 240 * this.flow, spread: 0.09, way: g, cone: 0.1, depth: 0.12, slow: 0.5, fast: 2, life: 2.4, c: [0.72, 0.42, 0.14], to: [0.95, 0.7, 0.36], size: 0.007, weight: 0.8, drag: 0.35, bounce: 0.35, solid: 1 });
     this.crowd.update(dt, g, this.floor, this.lamps);
     if (!this.exhibit && !this.shattered) this.wonders(dt);
     this.wind *= Math.exp(-dt * 1.5);
@@ -559,7 +565,7 @@ export class Stage {
     this.glow.fill(0);
     const north = SKY_OF[this.glory]!, base = {
       ...sky, draws, sprites: this.sparks.data, spriteCount: solo ? 0 : this.sparks.count, folk: this.crowd.data, folkCount: solo ? 0 : this.crowd.count, glow: this.glow,
-      hit: this.hit, fade: this.fade, chill: this.chill, aura: [north[0] * this.aura, north[1] * this.aura, north[2] * this.aura] as P3,
+      full: this.full, hit: this.hit, fade: this.fade, chill: this.chill, aura: [north[0] * this.aura, north[1] * this.aura, north[2] * this.aura] as P3,
     };
     if (solo) {
       draws.push({ mesh: solo.mesh, model: trs([0, 0, 0], [0, Math.sin(solo.turn) * 0.55, 0]), parts: idling(solo.mesh, this.time), lit: solo.lit });
@@ -568,6 +574,8 @@ export class Stage {
     }
     const lv = this.sandLevels(g);
     this.scenery(draws);
+    this.full.fill(0);
+    for (const b of this.bodies.values()) if (!b.ghost) this.full[Math.round(b.x) + CENTER + Math.round(b.y + (ROWS - 1) / 2) * COLS] = 1;
     // The stream breaks on the roof of whatever stands in the middle.
     let drop = PLATE;
     // Lamps are lit in the kitchens towards evening, and go out when the glass begins to turn.

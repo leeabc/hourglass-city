@@ -1,5 +1,6 @@
 /** Dust, embers, streaks and rings. One pool, packed straight into the buffer the renderer uploads. */
 import { SPRITE_FLOATS } from "@leeabc/engine";
+import type { Burst, Swarm } from "@leeabc/engine";
 import type { P3 } from "@leeabc/engine/math";
 
 /** Shapes the shader knows, by number. */
@@ -45,10 +46,16 @@ export class Sparks {
   count = 0;
   private live: Spark[] = [];
 
+  constructor(private swarm: Swarm) {}
+
   add(o: Throw) {
     if (this.live.length >= MAX) return;
     const { look, ...rest } = o;
     this.live.push({ p: [0, 0, 0], v: [0, 0, 0], age: 0, life: 1, w: 0.05, h: 0.05, grow: 0, c: [1, 1, 1], a: 1, turn: 0, spin: 0, weight: 0, drag: 0, seed: Math.random(), ...rest, look: LOOK[look] });
+  }
+  /** Thousands of grains at once, looked after by the graphics chip. */
+  grains(b: Burst) {
+    this.swarm.emit(b);
   }
   /** Shows something for this one frame, for things that are always there. Call it after `update`. */
   hold(look: keyof typeof LOOK, p: P3, w: number, h: number, c: P3, a: number, seed = 0.3, turn = 0) {
@@ -78,6 +85,8 @@ export class Sparks {
       const s = Math.random() < 0.5 ? -1 : 1, q = between(0.09, 0.2) * (0.7 + power * 0.35);
       this.add({ look: "dust", p: [x + between(-0.4, 0.4), y + up * between(0.02, 0.12), between(-0.3, 0.55)], v: [s * between(0.5, 2.4) * power, up * between(0.1, 0.9) * power, between(0, 0.7)], w: q, h: q, grow: between(1.4, 2.6), life: between(0.7, 1.5), c, a: between(0.25, 0.5), drag: 3.2, turn: between(0, 6), spin: between(-0.6, 0.6) });
     }
+    // Sand thrown up, which rains back onto roofs and plate.
+    this.grains({ at: [x, y + up * 0.06, 0.55], n: 900 * power, spread: 0.45, way: [0, up], cone: 1.25, depth: 0.5, slow: 0.4, fast: 3.4 * power, life: 1.9, c: [0.72, 0.42, 0.14], to: [0.95, 0.7, 0.36], size: 0.007, weight: 0.75, drag: 0.8, bounce: 0.25, solid: 1 });
   }
   /** Splinters and hot grit. */
   burst(x: number, y: number, up: number, n: number, c: P3, power = 1) {
@@ -85,6 +94,7 @@ export class Sparks {
       const a = between(0, Math.PI * 2), f = between(0.8, 4.6) * power;
       this.add({ look: "ember", p: [x + between(-0.3, 0.3), y + up * between(0, 0.3), between(-0.2, 0.5)], v: [Math.cos(a) * f, up * Math.abs(Math.sin(a)) * f * 1.1, between(-0.6, 1.6)], w: between(0.02, 0.05), h: between(0.02, 0.05), life: between(0.5, 1.3), c, a: 1, weight: 0.55, drag: 1.1 });
     }
+    this.grains({ at: [x, y, 0.5], n: n * 70, spread: 0.35, way: [0, up], cone: 1.9, slow: 0.5, fast: 5 * power, life: 2.2, c: [c[0] * 0.7, c[1] * 0.7, c[2] * 0.7], to: [2, 1.1, 0.4], size: 0.008, weight: 0.6, drag: 0.7, bounce: 0.45 });
   }
   chips(x: number, y: number, up: number, n: number, c: P3, power = 1) {
     for (let i = 0; i < n; i++) {
@@ -101,6 +111,7 @@ export class Sparks {
 
   clear() {
     this.live.length = 0;
+    this.swarm.clear();
   }
   update(dt: number, g: readonly [number, number]) {
     const live = this.live;

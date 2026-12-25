@@ -46,7 +46,7 @@ export interface PipelineDesc {
 }
 export interface Pipeline { readonly id: number; readonly desc: PipelineDesc }
 
-export interface Target { tex: Texture; /** Side of a cube. */ face?: number; clear?: boolean; /** Where the samples are averaged into afterwards. */ resolve?: Texture }
+export interface Target { tex: Texture; /** Side of a cube. */ face?: number; /** To opaque black. */ clear?: boolean; /** Where the samples are averaged into afterwards. */ resolve?: Texture }
 export interface PassDesc { color?: readonly Target[]; depth?: Target; /** Only these rows. */ rows?: readonly [from: number, count: number] }
 
 export interface Pass {
@@ -59,10 +59,12 @@ export interface Pass {
   draw(count: number, instances?: number): this;
 }
 
+/** The chip can be taken away at any time, and a fresh start brings it back. One that refuses what it is told will refuse it again. */
+export type Loss = "gone" | "refused";
 export interface Gpu {
   readonly kind: "webgl2" | "webgpu";
   /** Resolves when everything on the chip is gone, as phones do to pages left in the background. The page has to start over. */
-  readonly lost: Promise<unknown>;
+  readonly lost: Promise<Loss>;
   /** The canvas itself, to be named as a target. */
   readonly screen: Texture;
   texture(d: TextureDesc): Texture;

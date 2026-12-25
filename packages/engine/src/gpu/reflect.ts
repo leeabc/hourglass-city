@@ -17,7 +17,7 @@ export interface Binding {
 export interface Shader { name: string; code: string; structs: Map<string, Struct>; bindings: Binding[] }
 
 const TYPES: Record<string, [size: number, align: number, width: number]> = {
-  f32: [4, 4, 1], i32: [4, 4, 1], u32: [4, 4, 1], vec2f: [8, 8, 2], vec3f: [12, 16, 3], vec4f: [16, 16, 4], mat3x3f: [48, 16, 9], mat4x4f: [64, 16, 16],
+  f32: [4, 4, 1], u32: [4, 4, 1], vec2f: [8, 8, 2], vec3f: [12, 16, 3], vec4f: [16, 16, 4], mat3x3f: [48, 16, 9], mat4x4f: [64, 16, 16],
 };
 const up = (n: number, to: number) => Math.ceil(n / to) * to;
 
@@ -32,7 +32,7 @@ function structs(code: string) {
       const [size, align, width] = type, step = list ? up(size, 16) : size, edge = list ? 16 : align, count = list ? Number(n) : 1;
       at = up(at, edge);
       most = Math.max(most, edge);
-      fields.set(field!, { index: fields.size, offset: at, width, count, stride: step, whole: type_ === "u32" || type_ === "i32", mat3: type_ === "mat3x3f" });
+      fields.set(field!, { index: fields.size, offset: at, width, count, stride: step, whole: type_ === "u32", mat3: type_ === "mat3x3f" });
       at += step * count;
     }
     if (known) out.set(name!, { size: up(at, Math.max(16, most)), fields });
@@ -57,7 +57,8 @@ let changes = 0;
 export class Block {
   readonly bytes: Uint8Array<ArrayBuffer>;
   readonly f: Float32Array;
-  private u: Uint32Array;
+  /** The same bytes, for whole numbers. */
+  readonly u: Uint32Array;
   /** For every field the number of its last change, counted over all blocks: two fields with the same number hold the same. */
   readonly stamps: number[];
   constructor(readonly of: Struct) {

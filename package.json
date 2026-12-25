@@ -12,6 +12,7 @@
     "check": "tsc --noEmit",
     "test": "bun test",
     "sim": "bun scripts/sim.ts",
+    "example": "bun packages/engine/example/build.ts",
     "shaders": "bun packages/engine/scripts/translate.ts src/gfx/shaders.ts src/gfx/glsl.ts"
   },
   "dependencies": {

@@ -58,6 +58,7 @@ export interface Scene {
   glow: Float32Array;
   /** Waves that bend the picture: place from the top left in 0..1, radius, strength. */
   shocks: [number, number, number, number][];
+  /** How far a blow splits the colours, how much of the picture shows (1 is all of it), and how far the colours have drained. */
   hit: number;
   fade: number;
   chill: number;
@@ -248,6 +249,8 @@ export class Renderer {
 
   // ---- what a game adds ----
 
+  /** Lets the chip do sums before anything is drawn. */
+  protected sums(_g: Gpu) {}
   /** Casts further shadows. */
   protected shadows(_p: Pass) {}
   /** Draws further solid things, and at last whatever is behind everything. */
@@ -313,6 +316,7 @@ export class Renderer {
     this.describe(s);
     lens.set("focus", this.focus).set("aperture", this.aperture).set("texel", [this.h / 900 / this.w, 1 / 900]);
     gpu.frame((g) => {
+      this.sums(g);
       if (fresh) {
         this.sunView.copy(frame).set("vp", this.shadowVP);
         g.pass({ depth: { tex: this.shadowMap, clear: true } }, (p) => {

@@ -44,6 +44,7 @@ export function wisp(sp: Sparks, from: P3, to: P3, c: P3, size: number, life: nu
 }
 /** What a falling house leaves behind it. `up` points away from the floor. */
 export function comet(sp: Sparks, x: number, y: number, up: number, c: P3) {
+  sp.grains({ at: [x, y + up * 0.4, 0.45], n: 60, spread: 0.45, way: [0, up], cone: 0.5, slow: 0.2, fast: 1.8, life: 1.3, c: scaled(c, 0.45), to: scaled(c, 0.9, 0.1), size: 0.007, weight: 0.1, drag: 1.1, bounce: 0.3 });
   for (let i = 0; i < 2; i++) {
     const star = Math.random() < 0.3, s = star ? between(0.05, 0.11) : between(0.018, 0.04);
     sp.add({ look: star ? "star" : "ember", p: [x + between(-0.46, 0.46), y + up * between(0.2, 0.55), between(0.2, 0.6)], v: [between(-0.3, 0.3), up * between(0.2, 1.4), 0.1], w: s, h: s, life: between(0.35, 0.95), c, drag: 1.4 });
@@ -55,6 +56,7 @@ export function stars(sp: Sparks, x: number, y: number, up: number, n: number, c
     const a = between(-1.4, 1.4), f = between(0.6, 3.6) * power, s = between(0.05, 0.13);
     sp.add({ look: "star", p: [x + between(-0.25, 0.25), y, between(0.4, 0.8)], v: [Math.sin(a) * f, up * Math.cos(a) * f, between(0, 0.6)], w: s, h: s, life: between(0.6, 1.5), c, weight: 0.12, drag: 1.7, turn: between(0, 0.6) });
   }
+  sp.grains({ at: [x, y, 0.6], n: n * 80, spread: 0.2, way: [0, up], cone: 1.3, slow: 0.6 * power, fast: 4.4 * power, life: 2.4, c: scaled(c, 0.55), to: [1.6, 1.4, 1.1], size: 0.007, weight: 0.28, drag: 1.2, bounce: 0.4 });
 }
 
 /** A pillar of light, `h` high to either side of its middle. */
@@ -70,6 +72,8 @@ export function bolt(sp: Sparks, from: P3, to: P3, c: P3, life: number, a = 1) {
 /** A wave of force running outwards until it is `size` wide. */
 export function nova(sp: Sparks, at: P3, size: number, c: P3, life: number, a = 1) {
   sp.add({ look: "nova", p: at, w: size * 0.18, h: size * 0.18, grow: 4.6 / life, life, c, a });
+  // The front of the wave carries dust with it.
+  sp.grains({ at, n: size * 700 * a, spread: size * 0.1, depth: 0.12, slow: size * 1.3, fast: size * 1.75, life: life * 1.5, c: scaled(c, 0.4), to: scaled(c, 0.9, 0.1), size: 0.008, drag: 1.7 });
 }
 export function rays(sp: Sparks, at: P3, size: number, c: P3, life: number, a = 1) {
   sp.add({ look: "rays", p: at, w: size, h: size, life, c, a });
@@ -93,6 +97,9 @@ export function runes(sp: Sparks, x: number, y: number, r: number, n: number, c:
 /** A rocket bursts. Some of its stars leave tails. */
 export function firework(sp: Sparks, x: number, y: number, z: number, c: P3, n: number, power = 1) {
   sp.add({ look: "flare", p: [x, y, z], w: 0.8 * power, h: 0.8 * power, life: 0.25, c });
+  // A flower of fire that hangs, sinks and goes out, in a shell of loose sparks.
+  sp.grains({ at: [x, y, z], n: n * 110, rays: n * 2.2, slow: 1.3 * power, fast: 4.2 * power, depth: 1, life: 2.6, c: scaled(c, 0.4), to: scaled(c, 1, 0.35), size: 0.011, weight: 0.07, drag: 1.7 });
+  sp.grains({ at: [x, y, z], n: n * 30, slow: 3 * power, fast: 4.6 * power, depth: 1, life: 3, c: scaled(c, 0.8, 0.2), to: [1.8, 1.6, 1.3], size: 0.009, weight: 0.05, drag: 1.7 });
   for (let i = 0; i < n; i++) {
     const a = between(0, 6.283), f = between(1.5, 3.4) * power, s = between(0.045, 0.085), white = Math.random() < 0.2;
     sp.add({ look: "wisp", p: [x, y, z], v: [Math.cos(a) * f, Math.sin(a) * f, between(-0.6, 0.6)], w: s, h: s, life: between(0.9, 1.7), c: white ? [2.4, 2.2, 1.9] : c, drag: 1.9, weight: 0.055, ...(i % 3 ? {} : { trail: scaled(c, 0.5) }) });
