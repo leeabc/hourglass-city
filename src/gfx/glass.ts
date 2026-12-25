@@ -1,5 +1,5 @@
 /** The vessel's outline, shared by everything that has to stay inside it. */
-import type { P3 } from "./math.ts";
+import type { P3 } from "@leeabc/engine/math";
 
 /** Floor and ceiling of the city, and the plane that keeps the sand behind it. */
 export const PLATE = 4.5, SAND_Z = -0.56;
@@ -12,7 +12,7 @@ export function waist(y: number): [x: number, z: number] {
 }
 /** The same outline for the shaders. */
 export const WAIST = `
-vec2 waist(float y){ float a=sqrt(y*y+.012),l=a<.5?.85+2.26*a-1.24*a*a:1.16+1.02*a,d=max(0.,.3-abs(l-4.06))/.3; float x=min(l,4.06)-d*d*.075; return vec2(x,.75+.32*x); }
+fn waist(y: f32) -> vec2f { let a = sqrt(y * y + .012); let l = select(1.16 + 1.02 * a, .85 + 2.26 * a - 1.24 * a * a, a < .5); let d = max(0., .3 - abs(l - 4.06)) / .3; let x = min(l, 4.06) - d * d * .075; return vec2f(x, .75 + .32 * x); }
 `;
 
 /** Vessel as a mesh: position and outward normal, from plate to plate. */

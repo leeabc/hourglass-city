@@ -1,8 +1,8 @@
 /** What is left of a smashed building: twelve pieces that tumble, bounce on the plate and sink into the sand. */
-import { SEEDS } from "../gfx/engine.ts";
+import { SEEDS } from "@leeabc/engine";
 import { waist } from "../gfx/glass.ts";
-import { mul, trs } from "../gfx/math.ts";
-import type { M4, P3 } from "../gfx/math.ts";
+import { mul, trs } from "@leeabc/engine/math";
+import type { M4, P3 } from "@leeabc/engine/math";
 
 interface Shard { p: P3; v: P3; r: P3; w: P3; seat: M4 }
 const between = (a: number, b: number) => a + Math.random() * (b - a);

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { KIND_IDS, MAX_LEVEL } from "../src/content.ts";
-import { Kit } from "../src/gfx/kit.ts";
+import { Kit } from "@leeabc/engine/kit";
 import { MODELS } from "../src/gfx/models.ts";
 
 // A model that fails to build would leave the game waiting for it for ever.

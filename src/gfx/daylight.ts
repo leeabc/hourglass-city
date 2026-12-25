@@ -1,19 +1,7 @@
 /** What time it is, as light. One turn of the clock runs dawn, noon, gold, dusk, night and back to dawn. */
-import { norm, rgb } from "./math.ts";
-import type { P3 } from "./math.ts";
-
-export interface Light {
-  zenith: P3; horizon: P3; nadir: P3;
-  /** Glow around the sun, and how clouds look in and out of the light. */
-  glare: P3; cloudLit: P3; cloudDark: P3;
-  /** Direct light on the city, sky light from above and below, and a soft lamp by the camera. */
-  key: P3; up: P3; down: P3; fill: P3;
-  /** 1 when clouds are lit from the side. */
-  low: number;
-  stars: number; sun: number; moon: number;
-  mist: number; gain: number;
-  hi: P3; lo: P3;
-}
+import type { Light } from "@leeabc/engine";
+import { norm, rgb } from "@leeabc/engine/math";
+import type { P3 } from "@leeabc/engine/math";
 
 const L = (o: { zenith: string; horizon: string; nadir: string; glare: P3; lit: P3; dark: P3; key: P3; up: P3; down: P3; fill: P3; low: number; stars: number; sun: number; moon: number; mist: number; gain: number; hi: P3; lo: P3 }): Light => ({
   ...o, zenith: rgb(o.zenith), horizon: rgb(o.horizon), nadir: rgb(o.nadir), cloudLit: o.lit, cloudDark: o.dark,

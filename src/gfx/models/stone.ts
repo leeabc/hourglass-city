@@ -1,6 +1,6 @@
 /** 石碑: memorials that keep the names of everyone who was smashed. Pale marble, black basalt, and writing that still burns. */
-import { T } from "../kit.ts";
-import type { Kit, Mat, Model, V2, V3 } from "../kit.ts";
+import { T } from "@leeabc/engine/kit";
+import type { Kit, Mat, Model, V2, V3 } from "@leeabc/engine/kit";
 import { blade, creeper, crown, grass, smooth } from "./garden.ts";
 import { cage, cornice, FLOOR, paints } from "./parts.ts";
 

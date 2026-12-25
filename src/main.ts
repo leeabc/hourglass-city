@@ -4,20 +4,27 @@ import { CENTER, cell, clone, COLS, forecast, inside, landing, need, newGame, om
 import type { Action, Event, State } from "./rules.ts";
 import { pauseAudio, playMood, prepareAudio, setDusk, setVolumes, sfx, unlockAudio } from "./audio.ts";
 import { Director } from "./director.ts";
+import { open as openGpu } from "@leeabc/engine";
+import { GLSL } from "./gfx/glsl.ts";
 import { firstTime, persist, save, today } from "./save.ts";
 import { $, fmt, Hud, pips } from "./view/hud.ts";
 import type { Outlook } from "./view/hud.ts";
 import { ICON } from "./view/icons.ts";
 import { colX, meshOf, rowY, Stage } from "./view/stage.ts";
 
-/** The renderer needs WebGL2; without it there is no game to show. */
+/** The renderer needs WebGPU or at least WebGL2; without them there is no game to show. */
 function needGpu(e: unknown): never {
   $("#screen").innerHTML = `<div class="boot"><h1>沙漏城</h1><p>這個遊戲需要 WebGL2。請換一個比較新的瀏覽器，或打開硬體加速。</p></div>`;
   throw e;
 }
 let stage: Stage;
 try {
-  stage = new Stage($<HTMLCanvasElement>("#stage"));
+  const canvas = $<HTMLCanvasElement>("#stage"), only = new URLSearchParams(location.search).get("gpu");
+  // `?gpu=webgl2` holds the game to the older way of drawing, to compare the two.
+  const gpu = await openGpu(canvas, GLSL, only === "webgl2" ? only : undefined);
+  // The run is saved, so starting over loses nothing.
+  void gpu.lost.then(() => location.reload());
+  stage = new Stage(canvas, gpu);
 } catch (e) {
   needGpu(e);
 }
@@ -286,7 +293,7 @@ function choose(s: State) {
       return `<button class="choice" data-do="take" data-i="${i}" style="--c:${k.tint}"><canvas width="240" height="240" data-mesh="${o.id}2"></canvas><b>新建築：${k.name}</b><p>${k.rule}</p></button>`;
     }).join("")}</div>`);
   sfx.offer();
-  stage.adapt();
+  stage.pace.adapt();
 }
 async function take(i: number) {
   const s = run;
@@ -623,9 +630,6 @@ window.addEventListener("keyup", (e) => (e.key === "p" || e.key === "P") && peek
 window.addEventListener("blur", () => peek(false));
 window.addEventListener("resize", () => (stage.resize(), frame()));
 window.addEventListener("contextmenu", (e) => e.preventDefault());
-// Phones take the graphics memory back from pages left in the background. The run is saved, so starting over loses nothing.
-canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
-canvas.addEventListener("webglcontextrestored", () => location.reload());
 document.addEventListener("visibilitychange", () => pauseAudio(document.hidden));
 for (const t of ["pointerdown", "pointerup", "keydown"] as const) window.addEventListener(t, unlockAudio);
 
@@ -645,6 +649,6 @@ stage.resize();
 prepareAudio();
 title();
 stage.update(0);
-stage.tune();
+await stage.tune();
 stage.start();
 screen.classList.add("on");

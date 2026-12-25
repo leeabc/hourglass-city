@@ -1,7 +1,7 @@
 /** 鏡屋: houses of mirror and cut crystal, which can pass for any other building. */
-import { T } from "../kit.ts";
-import type { Kit, Mat, Model, V2, V3 } from "../kit.ts";
-import { cross, norm } from "../math.ts";
+import { T } from "@leeabc/engine/kit";
+import type { Kit, Mat, Model, V2, V3 } from "@leeabc/engine/kit";
+import { cross, norm } from "@leeabc/engine/math";
 import { cage, FLOOR, paints } from "./parts.ts";
 
 const GLASS: Record<string, Mat> = {

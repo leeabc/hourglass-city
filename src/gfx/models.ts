@@ -1,6 +1,6 @@
 /** Every model by name. Buildings are called `<kind><size>`, sizes from 1 to 5. */
 import type { Kind } from "../content.ts";
-import type { Model } from "./kit.ts";
+import type { Model } from "@leeabc/engine/kit";
 import { ANCHOR } from "./models/anchor.ts";
 import { BELL } from "./models/bell.ts";
 import { GARDEN } from "./models/garden.ts";

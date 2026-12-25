@@ -1,7 +1,7 @@
 /** Wonders small and great: circles, wisps, comet tails, what each kind of house lets into the air, and how the largest are welcomed. Light only; the rules never look here. */
 import type { Kind, OmenId } from "../content.ts";
 import { PLATE, waist } from "../gfx/glass.ts";
-import type { P3 } from "../gfx/math.ts";
+import type { P3 } from "@leeabc/engine/math";
 import type { Sparks } from "./sparks.ts";
 
 const between = (a: number, b: number) => a + Math.random() * (b - a);

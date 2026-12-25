@@ -5,7 +5,7 @@
 import type { OmenId } from "../content.ts";
 import { FOLK_FLOATS } from "../gfx/engine.ts";
 import { PLATE, waist } from "../gfx/glass.ts";
-import type { P3 } from "../gfx/math.ts";
+import type { P3 } from "@leeabc/engine/math";
 import { JOBS } from "../gfx/models/scenery.ts";
 import type { Job } from "../gfx/models/scenery.ts";
 import type { Sparks } from "./sparks.ts";

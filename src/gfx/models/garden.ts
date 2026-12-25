@@ -1,6 +1,6 @@
 /** 花園: everything that grows, from one old tree in an urn to the tree that carries a village. */
-import { T } from "../kit.ts";
-import type { Kit, Mat, Model, V3 } from "../kit.ts";
+import { T } from "@leeabc/engine/kit";
+import type { Kit, Mat, Model, V3 } from "@leeabc/engine/kit";
 import { cage, chimney, cornice, FLOOR, paints } from "./parts.ts";
 
 const GREEN = {

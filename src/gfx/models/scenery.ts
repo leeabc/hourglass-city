@@ -1,6 +1,6 @@
 /** Everything that is not a building: the plates, the ledges, the brass around the glass, the great clock and the people. */
-import { T } from "../kit.ts";
-import type { Kit, Mat, Model } from "../kit.ts";
+import { T } from "@leeabc/engine/kit";
+import type { Kit, Mat, Model } from "@leeabc/engine/kit";
 import { waist } from "../glass.ts";
 
 const BRASS: Mat = { c: "#a87a36", t: T.metal, r: 0.34, m: 1, s: 0.7 }, DARK: Mat = { c: "#5a4326", t: T.metal, r: 0.48, m: 1, s: 0.7 }, IRON: Mat = { c: "#43474d", t: T.metal, r: 0.52, m: 0.9, s: 0.7 };

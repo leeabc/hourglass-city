@@ -1,6 +1,6 @@
 /** What all buildings share: the frame they stand in, the palette, and the carpentry of an old city. */
-import { T } from "../kit.ts";
-import type { Kit, Mat, Model } from "../kit.ts";
+import { T } from "@leeabc/engine/kit";
+import type { Kit, Mat, Model } from "@leeabc/engine/kit";
 
 /** Top of the floor slab: everything stands on this height. Roofs may reach 0.45. */
 export const FLOOR = -0.462;

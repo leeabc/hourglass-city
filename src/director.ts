@@ -2,8 +2,8 @@
 import { GLORY, gloryOf, KINDS, LAWS, OMENS } from "./content.ts";
 import type { Kind, OmenId } from "./content.ts";
 import { playMood, setDusk, sfx } from "./audio.ts";
-import type { P3 } from "./gfx/math.ts";
-import { rgb } from "./gfx/math.ts";
+import type { P3 } from "@leeabc/engine/math";
+import { rgb } from "@leeabc/engine/math";
 import { omenOf, sandPerDay } from "./rules.ts";
 import type { Event, Move, Offer, State } from "./rules.ts";
 import { colX, ease, GLOW_OF, rowY, WOUNDS } from "./view/stage.ts";

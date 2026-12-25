@@ -1,6 +1,6 @@
 /** 燈塔: keepers of the light, from a street lamp to a sun made by hand. */
-import { T } from "../kit.ts";
-import type { Kit, Mat, Model, V2, V3 } from "../kit.ts";
+import { T } from "@leeabc/engine/kit";
+import type { Kit, Mat, Model, V2, V3 } from "@leeabc/engine/kit";
 import { arch, finial, needle } from "./bell.ts";
 import { cage, chimney, cornice, FLOOR, paints, quoins } from "./parts.ts";
 

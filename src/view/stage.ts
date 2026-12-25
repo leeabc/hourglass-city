@@ -4,15 +4,14 @@
  */
 import { GLORY, KINDS } from "../content.ts";
 import type { Kind, OmenId } from "../content.ts";
+import { MAX_PARTS, Pace } from "@leeabc/engine";
+import type { Gpu, Light, Part } from "@leeabc/engine";
+import { about, ident, rgb, trs } from "@leeabc/engine/math";
+import type { M4, P3 } from "@leeabc/engine/math";
 import { Engine, GLOW } from "../gfx/engine.ts";
 import type { Draw, Frame } from "../gfx/engine.ts";
 import { keyAt, lightAt, MOON, MOONLIGHT, sunAt } from "../gfx/daylight.ts";
-import type { Light } from "../gfx/daylight.ts";
 import { Bulb, PLATE } from "../gfx/glass.ts";
-import { MAX_PARTS } from "../gfx/kit.ts";
-import type { Part } from "../gfx/kit.ts";
-import { about, ident, rgb, trs } from "../gfx/math.ts";
-import type { M4, P3 } from "../gfx/math.ts";
 import { MODELS } from "../gfx/models.ts";
 import { CENTER, COLS, inside, ROWS } from "../rules.ts";
 import type { Piece, State } from "../rules.ts";
@@ -197,25 +196,19 @@ export class Stage {
   private gearV = 0;
   private shocks: { x: number; y: number; t: number; p: number }[] = [];
   private snapped = true;
-  private last = 0;
+  readonly pace: Pace;
   private running = false;
   /** Played with a finger rather than a mouse. */
   private touched = matchMedia("(pointer: coarse)").matches;
-  /** When the screen last asked for a picture, and the shortest time it ever took to ask again. */
-  private beat = -Infinity;
-  private pulse = Infinity;
-  private frames = 0;
-  private clock = 0;
-  /** As many pixels as this machine draws with ease, found out at the start. */
-  private best = 0;
   /** How far the omen has set in, and the omen that is on its way out. */
   private set = 0;
   private air: OmenId | null = null;
   /** The orb as it is drawn, always a little behind. */
   private seen = { on: 0, size: 0, c: [1, 1, 1] as P3 };
 
-  constructor(readonly canvas: HTMLCanvasElement) {
-    this.g = new Engine(canvas);
+  constructor(readonly canvas: HTMLCanvasElement, gpu: Gpu) {
+    this.g = new Engine(gpu);
+    this.pace = new Pace(this.g);
     window.addEventListener("pointermove", (e) => {
       this.pointer.x = (e.clientX / innerWidth) * 2 - 1;
       this.pointer.y = (e.clientY / innerHeight) * 2 - 1;
@@ -323,59 +316,20 @@ export class Stage {
   start() {
     if (this.running) return;
     this.running = true;
-    this.last = performance.now();
     const frame = (now: number) => {
       requestAnimationFrame(frame);
-      this.pulse = Math.min(this.pulse, now - this.beat);
-      this.beat = now;
-      // The fastest screens get every second picture: an even pace looks smoother than a hurried, ragged one.
-      if (now - this.last < 9.5) return;
-      const real = Math.min(0.05, (now - this.last) / 1000);
-      this.last = now;
-      if (document.hidden) return;
+      const real = this.pace.tick(now);
+      if (real === null || document.hidden) return;
       this.studio.shift()?.();
-      this.measure(real);
       this.update(real);
       this.render();
       this.onFrame(real);
     };
     requestAnimationFrame(frame);
   }
-  /** The pace lately, as a share of sixty a second, or of what the screen allows: a phone saving its battery stops at thirty, however fast it could draw. */
-  private get pace() {
-    return this.frames / this.clock / Math.min(60, 1000 / this.pulse);
-  }
-  private measure(dt: number) {
-    if (dt <= 0 || this.g.busy) return;
-    this.clock += dt;
-    if (++this.frames <= 150) return;
-    if (this.pace < 0.87) this.adapt();
-    // What was long ago counts for less and less.
-    else if (this.frames > 300) (this.frames /= 2), (this.clock /= 2);
-  }
-  /**
-   * Looks back at the pace lately and picks a resolution for what comes next. A pace that drops is seen to at once;
-   * sharpness comes back only in a pause, where nobody feels the change.
-   */
-  adapt() {
-    const { g, pace } = this, n = this.frames, least = g.floor / 2;
-    this.frames = this.clock = 0;
-    if (n < 120 || !this.steady) return;
-    if (pace < 0.87) {
-      // The pace comes first: spare pixels go, then finery, and in the end the city may even grow a little soft.
-      // Every change is felt, so one that fits how far behind we are beats a string of small ones.
-      const spare = g.budget > g.floor, far = pace < 0.7;
-      if (!spare && !g.quality && g.budget <= least) return;
-      if (spare || far || !g.quality) g.budget = Math.max(spare && !far ? g.floor : least, g.budget * Math.max(0.5, Math.min(0.8, pace ** 1.5)));
-      if (!spare || far) g.quality = far ? 0 : Math.max(0, g.quality - 1);
-    } else if (pace > 0.97 && g.budget < this.best) g.budget = Math.min(this.best, g.budget * 1.15);
-    else return;
-    this.resize();
-  }
   /** Picks a picture this machine can draw with ease, judged by the city now on stage. */
-  tune() {
-    this.g.tune(() => this.render(), 5.5);
-    this.best = this.g.budget;
+  async tune() {
+    await this.pace.tune(() => this.render());
     // Whatever is drawn for the first time makes the graphics chip stop and prepare. Half-built houses, sand and sparks get that over with here.
     const b = this.bodies.values().next().value;
     if (!b) return;
@@ -605,7 +559,7 @@ export class Stage {
     this.glow.fill(0);
     const north = SKY_OF[this.glory]!, base = {
       ...sky, draws, sprites: this.sparks.data, spriteCount: solo ? 0 : this.sparks.count, folk: this.crowd.data, folkCount: solo ? 0 : this.crowd.count, glow: this.glow,
-      hit: this.hit, fade: this.fade, chill: this.chill, dark: this.lamps, aura: [north[0] * this.aura, north[1] * this.aura, north[2] * this.aura] as P3,
+      hit: this.hit, fade: this.fade, chill: this.chill, aura: [north[0] * this.aura, north[1] * this.aura, north[2] * this.aura] as P3,
     };
     if (solo) {
       draws.push({ mesh: solo.mesh, model: trs([0, 0, 0], [0, Math.sin(solo.turn) * 0.55, 0]), parts: idling(solo.mesh, this.time), lit: solo.lit });
@@ -642,7 +596,7 @@ export class Stage {
       wounds: WOUNDS.map(([x, y, z], i) => [x, y, z, this.cracks[i]!]),
       shocks: this.shocks.map((s) => {
         const [x, y] = this.spot(s.x, s.y);
-        return [x / innerWidth, 1 - y / innerHeight, s.t * 0.95, s.p * (1 - s.t / 0.6)];
+        return [x / innerWidth, y / innerHeight, s.t * 0.95, s.p * (1 - s.t / 0.6)];
       }),
     };
   }

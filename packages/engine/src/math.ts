@@ -42,12 +42,13 @@ export function invert(m: M4): M4 {
   return o;
 }
 
+/** Both projections put depth between 0 at the near plane and 1 at the far one. */
 export function perspective(fov: number, aspect: number, near: number, far: number): M4 {
   const f = 1 / Math.tan(fov / 2);
-  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, far / (near - far), -1, 0, 0, (far * near) / (near - far), 0]);
 }
 export function ortho(w: number, h: number, near: number, far: number): M4 {
-  return new Float32Array([1 / w, 0, 0, 0, 0, 1 / h, 0, 0, 0, 0, 2 / (near - far), 0, 0, 0, (far + near) / (near - far), 1]);
+  return new Float32Array([1 / w, 0, 0, 0, 0, 1 / h, 0, 0, 0, 0, 1 / (near - far), 0, 0, 0, near / (near - far), 1]);
 }
 
 export const norm = (v: readonly number[]): P3 => {

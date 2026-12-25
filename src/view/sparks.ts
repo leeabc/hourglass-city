@@ -1,6 +1,6 @@
 /** Dust, embers, streaks and rings. One pool, packed straight into the buffer the renderer uploads. */
-import { SPRITE_FLOATS } from "../gfx/engine.ts";
-import type { P3 } from "../gfx/math.ts";
+import { SPRITE_FLOATS } from "@leeabc/engine";
+import type { P3 } from "@leeabc/engine/math";
 
 /** Shapes the shader knows, by number. */
 export const LOOK = { ember: 0, streak: 1, dust: 2, flare: 3, ring: 4, chip: 5, soft: 6, shard: 7, sigil: 8, star: 9, petal: 10, wisp: 11, beam: 12, bolt: 13, icon: 14, nova: 15, rays: 16, veil: 17, rune: 18 } as const;

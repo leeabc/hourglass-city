@@ -1,5 +1,5 @@
 /** 民居: homes, from a cottage to a whole town in a box. */
-import type { Kit, Model } from "../kit.ts";
+import type { Kit, Model } from "@leeabc/engine/kit";
 import { awning, balcony, cage, chimney, cornice, dormer, FLOOR, flowerbox, ivy, paints, pot, quoins, timbers, tree } from "./parts.ts";
 
 const cottage: Model = {

@@ -1,6 +1,6 @@
 /** 錨塔: riveted iron, stone and heavy chain; bolted down where it is built and holding on to its neighbours. */
-import { T } from "../kit.ts";
-import type { Kit, Mat, Model, V2, V3 } from "../kit.ts";
+import { T } from "@leeabc/engine/kit";
+import type { Kit, Mat, Model, V2, V3 } from "@leeabc/engine/kit";
 import { cage, cornice, FLOOR, paints, quoins } from "./parts.ts";
 import type { Paint } from "./parts.ts";
 

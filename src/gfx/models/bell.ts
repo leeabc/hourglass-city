@@ -1,6 +1,6 @@
 /** 鐘樓: bells and the clocks that ring them, from a village bell to the great astronomical clock. */
-import { T } from "../kit.ts";
-import type { Kit, Mat, Model, Part, V2, V3 } from "../kit.ts";
+import { T } from "@leeabc/engine/kit";
+import type { Kit, Mat, Model, Part, V2, V3 } from "@leeabc/engine/kit";
 import { cage, cornice, FLOOR, paints, pot, quoins } from "./parts.ts";
 
 const BRONZE: Mat = { c: "#c4862f", t: T.metal, r: 0.24, m: 1 };
