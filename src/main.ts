@@ -650,8 +650,10 @@ stage.resize();
   await Promise.all([stage.g.open((k) => ((sky = k), progress())), ...meshes.map((m) => stage.g.load(m).then(() => (built++, progress())))]);
 }
 prepareAudio();
-title();
+// Measuring takes a moment and looks odd, so the loading screen stays until it is over: whoever sees the title can play.
+stage.show(showcase());
 stage.update(0);
 await stage.tune();
+title();
+stage.update(0);
 stage.start();
-screen.classList.add("on");
