@@ -199,6 +199,9 @@ export class Stage {
   private snapped = true;
   private last = 0;
   private running = false;
+  /** Whether this is something held in the hand, that gets warm and runs on a battery, and when anything last happened on it. */
+  private handheld = matchMedia("(pointer: coarse)").matches;
+  private stirred = 0;
   private frames = 0;
   private clock = 0;
   /** As many pixels as this machine draws with ease, found out at the start. */
@@ -318,21 +321,30 @@ export class Stage {
   start() {
     if (this.running) return;
     this.running = true;
-    this.last = performance.now();
+    this.last = this.stirred = performance.now();
+    for (const t of ["pointerdown", "pointermove", "keydown"] as const) window.addEventListener(t, () => (this.stirred = performance.now()), { passive: true });
     const frame = (now: number) => {
       requestAnimationFrame(frame);
+      if (!this.settled) this.stirred = now;
+      // While the player only looks and thinks, half the pictures will do for a phone.
+      const idle = this.handheld && now - this.stirred > 2500;
       // The fastest screens get every second picture: an even pace looks smoother than a hurried, ragged one.
-      if (now - this.last < 9.5) return;
+      if (now - this.last < (idle ? 28 : 9.5)) return;
       const real = Math.min(0.05, (now - this.last) / 1000);
       this.last = now;
       if (document.hidden) return;
       this.studio.shift()?.();
-      this.measure(real);
+      // A slow pace that was chosen says nothing about what the machine can do.
+      if (!idle) this.measure(real);
       this.update(real);
       this.render();
       this.onFrame(real);
     };
     requestAnimationFrame(frame);
+  }
+  /** Nothing large is moving. */
+  private get settled() {
+    return !this.tweens.length && !this.debris.length && this.trauma < 0.02;
   }
   private measure(dt: number) {
     if (dt <= 0 || this.g.busy) return;
@@ -612,7 +624,7 @@ export class Stage {
     // Same meshes side by side save the renderer from switching.
     draws.sort((a, b) => (a.ghost ? 1 : 0) - (b.ghost ? 1 : 0) || (a.mesh < b.mesh ? -1 : a.mesh > b.mesh ? 1 : 0));
     return {
-      ...base, vessel: !this.shattered, calm: !this.tweens.length && !this.debris.length && this.trauma < 0.02,
+      ...base, vessel: !this.shattered, calm: this.settled,
       sand: { low: lv.low, high: lv.high, flow: this.flow, slope: 0.35 * (1 - Math.abs(Math.sin(this.spin))) * (this.sand > 0.02 ? 1 : 0.5), g, drop, spread: 0.8 },
       wounds: WOUNDS.map(([x, y, z], i) => [x, y, z, this.cracks[i]!]),
       shocks: this.shocks.map((s) => {

@@ -110,7 +110,7 @@ flowchart LR
 | `src/gfx/` | 渲染引擎、著色器、建模工具組與所有模型 |
 | `src/audio.ts` | Web Audio 即時合成的音效與配樂 |
 
-每一格畫面依序經過：陰影圖 → MSAA 場景 → 環境光遮蔽與體積霧 → 玻璃折射 → 景深 → 粒子 → 泛光 → 調色。靜止時，陰影、遮蔽、霧與泛光輪流更新；解析度與特效量會依裝置的 GPU 自動調整。
+每一格畫面依序經過：陰影圖 → MSAA 場景 → 環境光遮蔽與體積霧 → 玻璃折射 → 景深 → 粒子 → 泛光 → 調色。靜止時，陰影、遮蔽、霧與泛光輪流更新；解析度與特效量會依裝置的 GPU 自動調整。觸控裝置上，沒有觸碰也沒有演出時降為每秒 30 格，以減少耗電與發熱。
 
 **瀏覽器需求**：支援 WebGL2 與 `EXT_color_buffer_float`。已在 Chrome 與 WebKit（Safari 的核心）上測試。
 
@@ -140,5 +140,5 @@ open dist/index.html # macOS；其他系統直接用瀏覽器開啟
 
 ## 授權
 
+- 程式碼：[MIT License](LICENSE)。
 - 字型：[Noto Serif TC](https://fonts.google.com/noto/specimen/Noto+Serif+TC)、[Noto Sans TC](https://fonts.google.com/noto/specimen/Noto+Sans+TC)、[Cinzel](https://fonts.google.com/specimen/Cinzel)，採 SIL Open Font License 1.1，全文見 [`assets/`](assets/)。
-- 程式碼：尚未附上開源授權，著作權由作者保留。
