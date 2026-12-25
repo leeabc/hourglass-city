@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>沙漏城</title>
+<meta name="description" content="城市住在沙漏裡。每天傍晚，都要翻一次。">
+<meta name="theme-color" content="#0c0a10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta property="og:title" content="沙漏城">
+<meta property="og:description" content="城市住在沙漏裡。每天傍晚，都要翻一次。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='11' fill='%2314101a'/%3E%3Cpath d='M12 8h24M12 40h24' stroke='%23d9a552' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M15 10c0 8 6 10 9 14-3 4-9 6-9 14h18c0-8-6-10-9-14 3-4 9-6 9-14z' fill='none' stroke='%23d9a552' stroke-width='2.500'/%3E%3Cpath d='M17 37c1-5 4-7 7-10 3 3 6 5 7 10z' fill='%23ffc36b'/%3E%3C/svg%3E">
+<style>/*STYLE*/</style>
+</head>
+<body data-phase="boot">
+<canvas id="stage" aria-label="沙漏裡的城市"></canvas>
+<div id="float" aria-hidden="true"></div>
+<header id="board">
+  <div class="row"><b id="day"></b><span id="cracks" role="img"></span><button class="btn round" id="menu" aria-label="設定與說明"></button></div>
+  <div class="light"><span><b id="now">0</b><span id="goal"></span></span><span id="may"></span></div>
+  <div class="bar"><i id="maybe"></i><i id="got"></i></div>
+  <p id="omen"></p>
+  <ul id="laws"></ul>
+</header>
+<footer id="hand">
+  <div class="acts">
+    <div class="purse"><span id="sand" role="img"></span><small id="left"></small></div>
+    <button class="btn" id="peek"></button>
+    <button class="btn go" id="flip"></button>
+  </div>
+  <div id="cards"></div>
+</footer>
+<div id="bubble" role="status"></div>
+<div id="say" role="status"></div>
+<div id="screen" class="on" data-kind="boot"><div class="boot"><h1>沙漏城</h1><i id="load"><i></i></i><p>正在蓋城</p></div></div>
+<div id="toast" role="status"></div>
+<div id="finger" hidden aria-hidden="true"></div>
+<script type="text/plain" id="font-licenses">/*LICENSES*/</script>
+<script type="text/plain" id="builder">/*BUILDER*/</script>
+<script type="module">/*SCRIPT*/</script>
+</body>
+</html>

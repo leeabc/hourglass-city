@@ -1,0 +1,629 @@
+import { CRACKS, KIND_IDS, KINDS, LAST_DAY, LAWS, MAX_LEVEL, MAX_RANK, RANK_STEP, SECRETS } from "./content.ts";
+import type { Kind, SecretId } from "./content.ts";
+import { CENTER, cell, clone, COLS, forecast, inside, landing, need, newGame, omenOf, ROWS, smashEvery, step } from "./rules.ts";
+import type { Action, Event, State } from "./rules.ts";
+import { pauseAudio, playMood, prepareAudio, setDusk, setVolumes, sfx, unlockAudio } from "./audio.ts";
+import { Director } from "./director.ts";
+import { firstTime, persist, save, today } from "./save.ts";
+import { $, fmt, Hud, pips } from "./view/hud.ts";
+import type { Outlook } from "./view/hud.ts";
+import { ICON } from "./view/icons.ts";
+import { colX, meshOf, rowY, Stage } from "./view/stage.ts";
+
+/** The renderer needs WebGL2; without it there is no game to show. */
+function needGpu(e: unknown): never {
+  $("#screen").innerHTML = `<div class="boot"><h1>沙漏城</h1><p>這個遊戲需要 WebGL2。請換一個比較新的瀏覽器，或打開硬體加速。</p></div>`;
+  throw e;
+}
+let stage: Stage;
+try {
+  stage = new Stage($<HTMLCanvasElement>("#stage"));
+} catch (e) {
+  needGpu(e);
+}
+const hud = new Hud(stage), director = new Director(stage, hud);
+const screen = $("#screen"), toast = $("#toast"), finger = $("#finger"), canvas = stage.canvas;
+
+type Phase = "boot" | "title" | "play" | "busy" | "night" | "choose" | "end" | "show";
+let phase: Phase = "boot";
+let run: State | null = null;
+let daily: string | null = null;
+/** Secrets first found during this run, listed on the end screen. */
+let found: SecretId[] = [];
+/** Blueprint picked up, and the cell it hovers over. */
+let held: number | null = null;
+let over: [c: number, r: number] | null = null;
+/** An order given while the last one is still being carried out. */
+let queued: Action | null = null;
+let outlook: Outlook | null = null;
+
+const pause = (seconds: number) => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, seconds * 1000);
+  return promise;
+};
+
+// ---- the frame around the picture ----
+
+function enter(p: Phase) {
+  phase = p;
+  document.body.dataset.phase = p;
+  frame();
+}
+/** Tells the camera which part of the window is free. */
+function frame() {
+  const W = innerWidth, H = innerHeight, wide = W > H * 1.05;
+  const box = (q: string) => screen.querySelector(q)?.getBoundingClientRect();
+  if (phase === "title" || phase === "boot") stage.insets = wide ? { top: 10, right: 10, bottom: 10, left: W * 0.4 } : { top: (box(".pitch")?.bottom ?? H * 0.25) + 14, right: 0, bottom: H - (box(".menu")?.top ?? H * 0.6) + 14, left: 0 };
+  else if (phase === "show") stage.insets = { top: 70, right: 0, bottom: (screen.querySelector(".plaque")?.clientHeight ?? 0) + 30, left: 0 };
+  else if (phase === "end") stage.insets = { top: 10, right: 0, bottom: wide ? H * 0.36 : H * 0.42, left: 0 };
+  else stage.insets = hud.insets(phase === "night" || phase === "choose");
+  if (phase === "choose") stage.insets.bottom = Math.min(H * 0.55, wide ? 300 : 330);
+}
+function applySettings() {
+  stage.speed = save.fast ? 1.7 : 1;
+  stage.calm = save.calm;
+  stage.follow = save.follow;
+  setVolumes(save.sfx, save.music);
+}
+function open(kind: string, html: string) {
+  screen.dataset.kind = kind;
+  screen.classList.remove("away");
+  screen.innerHTML = html;
+  screen.classList.add("on");
+  hud.pictures(screen);
+}
+function close() {
+  screen.classList.remove("on");
+  screen.innerHTML = "";
+}
+
+let guide: Animation | null = null;
+/** A fingertip that shows one drag, over and over, until the player does something. */
+function point(card: number | null, c = CENTER, r = 0) {
+  guide?.cancel();
+  guide = null;
+  const from = card === null ? null : $("#cards").children[card]?.getBoundingClientRect();
+  finger.hidden = !from;
+  if (!from) return;
+  const at = () => stage.spot(colX(c), rowY(r)), a = `translate(${from.x + from.width / 2}px, ${from.y + from.height / 2}px)`, b = `translate(${at()[0]}px, ${at()[1]}px)`;
+  guide = finger.animate([
+    { transform: `${a} scale(1.4)`, opacity: 0 }, { transform: `${a} scale(1)`, opacity: 1, offset: 0.16 },
+    { transform: `${b} scale(1)`, opacity: 1, offset: 0.62, easing: "ease-in-out" }, { transform: `${b} scale(1.4)`, opacity: 0, offset: 0.85 }, { transform: `${b} scale(1.4)`, opacity: 0 },
+  ], { duration: 2100, iterations: Infinity });
+}
+
+let toasts = Promise.resolve();
+/** Records new secrets at once and announces them one by one without holding up play. */
+function reveal(events: Event[]) {
+  for (const e of events) {
+    if (e.t !== "secret" || save.secrets.includes(e.id)) continue;
+    save.secrets.push(e.id);
+    found.push(e.id);
+    const { id } = e, n = save.secrets.length;
+    toasts = toasts.then(async () => {
+      toast.innerHTML = `<small>發現祕密 ${n}／${Object.keys(SECRETS).length}</small><b>${SECRETS[id].name}</b><span>${SECRETS[id].done}</span>`;
+      toast.classList.add("on");
+      sfx.secret();
+      director.secret();
+      await pause(2.2);
+      toast.classList.remove("on");
+      await pause(0.4);
+    });
+  }
+}
+
+// ---- knowing what tonight brings ----
+
+function read(events: Event[]): Outlook {
+  const out: Outlook = { light: 0, doomed: new Set(), fused: new Set(), lights: new Map() };
+  for (const e of events) {
+    if (e.t === "fall") e.smashed.forEach((x) => out.doomed.add(x.id));
+    else if (e.t === "fuse") e.ids.forEach((id) => out.fused.add(id));
+    else if (e.t === "count") e.lights.forEach((l) => out.lights.set(l.id, l.light));
+    else if (e.t === "dawn" || e.t === "crack") out.light = e.light;
+  }
+  return out;
+}
+const foggy = (s: State) => omenOf(s) === "fog";
+
+/** Loads what the next moves may need, so that nothing pops in late. */
+function foresee(s: State) {
+  for (const kind of new Set(s.deck)) {
+    const top = Math.max(1, ...s.grid.map((p) => (p?.kind === kind ? p.lv : 0)));
+    for (let lv = 1; lv <= Math.min(MAX_LEVEL, top + 1); lv++) void stage.g.load(`${kind}${lv}`);
+  }
+}
+function meet(s: State) {
+  for (const p of s.grid) if (p && !save.met.includes(meshOf(p))) save.met.push(meshOf(p));
+}
+function remember() {
+  save.run = run && run.phase !== "over" ? run : null;
+  save.runDaily = daily;
+  persist();
+}
+
+// ---- playing ----
+
+/** Hands control to the player. */
+function ready() {
+  if (!run) return;
+  outlook = foggy(run) ? null : read(forecast(run).events);
+  hud.sync(run, need(run), held);
+  hud.outlook(outlook, foggy(run));
+  director.promise(outlook?.light ?? 0, need(run));
+  foresee(run);
+  enter("play");
+  hud.say(advice(run));
+  if (queued) {
+    const a = queued;
+    queued = null;
+    void act(a);
+  }
+}
+
+function advice(s: State): string | null {
+  point(null);
+  if (s.day === 1 && !s.tally.built && !save.tips.includes("build")) {
+    // The camera is still settling into the frame on the first morning.
+    setTimeout(() => phase === "play" && held === null && !run?.tally.built && point(0, CENTER, 0), 900);
+    return "把藍圖拖進沙漏，蓋第一棟。";
+  }
+  if (s.day === 1 && s.tally.built === 1 && firstTime("build")) return "同樣的三棟靠在一起，會合併變大。";
+  if (s.tally.fused && firstTime("fuse")) return "變大了，光也更亮。";
+  if (s.day === 1 && s.tally.built >= 3 && firstTime("goal")) return `今晚要亮 ${need(s)} 光，不夠的話玻璃會裂。`;
+  if (s.day === 1 && s.sand <= 3 && firstTime("sand")) return "沙流完，整座城就會翻過去。";
+  if (outlook?.doomed.size && firstTime("doomed")) return `掉 ${smashEvery(s)} 格以上，最前面那棟會撞碎。紅色記號就是它。`;
+  if (s.day === 2 && firstTime("peek")) return "按住「偷看今晚」，看翻過去會怎樣。";
+  if (s.day === 2 && s.sand < 6 && firstTime("far")) return "掉得越遠，光越亮。";
+  if (s.day === 3 && firstTime("raze")) return "蓋在舊的上面，就是拆掉重蓋。";
+  if (s.day === 3 && s.sand < 6 && firstTime("early")) return "光夠了，沙還沒流完也能翻。";
+  return null;
+}
+
+/** Shows where the blueprint would land and what would come of it. */
+function aim(at: [number, number] | null) {
+  if (over && at && over[0] === at[0] && over[1] === at[1] && stage.hint) return;
+  over = at;
+  const s = run;
+  if (!s || held === null || !at || !s.hand[held] || s.phase !== "build") {
+    stage.hint = null;
+    if (held !== null || !at) hud.note(null);
+    return;
+  }
+  const plan = s.hand[held]!, [c, r0] = at, r = landing(s, plan.kind, c, r0), next = clone(s), events = step(next, { t: "build", hand: held, c, r: r0 });
+  const built = events[0], fuses = events.slice(0, events.findIndex((e) => e.t === "flip") + 1 || undefined).filter((e) => e.t === "fuse"), razed = built?.t === "build" ? built.razed : null;
+  const mine = built?.t === "build" ? built.piece.id : 0, first = fuses.find((f) => f.ids.includes(mine));
+  stage.hint = { ...plan, c, r, group: new Set(first?.ids), razed, ok: razed === null || !!first };
+  const last = fuses.at(-1), name = last ? `合併成<b> ${KINDS[last.piece.kind].sizes[last.piece.lv - 1]}</b>${pips(last.piece.lv)}` : razed !== null ? "<b>拆掉重蓋</b>" : `<b>${KINDS[plan.kind].sizes[plan.lv - 1]}</b>`;
+  let tail = fuses.length > 1 ? `<p class="now">連鎖 ${fuses.length} 次</p>` : "";
+  if (outlook) {
+    const night = read(next.phase === "build" ? forecast(next).events : events), d = night.light - outlook.light;
+    if (night.doomed.has(mine)) tail += `<p class="down">今晚會撞碎</p>`;
+    tail += `<p class="${d < 0 ? "down" : d ? "up" : ""}">今晚 ${d ? `${fmt(outlook.light)} → ` : ""}${fmt(night.light)} 光</p>`;
+  }
+  hud.note(name + tail, colX(c), rowY(r));
+}
+/** Tells about the building under the pointer. */
+function inspect(id: number | null) {
+  if (stage.hover === id) return;
+  stage.hover = id;
+  const p = run?.grid.find((q) => q?.id === id), b = id === null ? undefined : stage.bodies.get(id);
+  if (!p || !b || id === null) return void (held === null && hud.note(null));
+  const k = KINDS[p.kind], aged = p.age && p.kind === "garden" ? `<p>站穩了 ${p.age} 天</p>` : p.age && p.kind === "stone" ? `<p>記得 ${p.age} 棟</p>` : "";
+  const fate = !outlook ? "" : outlook.doomed.has(id) ? `<p class="down">今晚會撞碎</p>` : outlook.fused.has(id) ? `<p class="up">今晚會合併</p>` : `<p class="now">今晚 +${fmt(outlook.lights.get(id) ?? 0)}</p>`;
+  hud.note(`<b>${k.sizes[p.lv - 1]}</b>${pips(p.lv)}<p>${k.rule}</p>${aged}${fate}`, b.x, b.y);
+}
+function pick(i: number | null) {
+  if (i === held) return;
+  held = i;
+  stage.hand = (i !== null && run?.hand[i]) || null;
+  hud.hold(i);
+  inspect(null);
+  stage.hint = null;
+  over = null;
+  hud.note(null);
+  if (i !== null) sfx.pick();
+}
+function peek(on: boolean) {
+  const s = run;
+  if (!s || phase !== "play") on = false;
+  if (on && s && foggy(s)) return void (sfx.nope(), hud.say("濃霧裡看不到今晚。"));
+  if (on === (stage.omen !== null)) return;
+  $("#peek").classList.toggle("go", on);
+  stage.omen = on && s ? forecast(s).state : null;
+  void stage.tween(0.4, ((from) => (k: number) => (stage.wide = from + ((on ? 1 : 0) - from) * k))(stage.wide));
+  if (on) sfx.page();
+}
+
+async function act(a: Action) {
+  const s = run;
+  if (!s) return;
+  if (phase === "busy") return void (queued = a);
+  if (phase !== "play") return;
+  peek(false);
+  const goal = need(s), cracks = s.cracks, events = step(s, a), night = events.some((e) => e.t === "flip");
+  if (!events.length) return void sfx.nope();
+  stage.hint = stage.hand = null;
+  over = held = null;
+  inspect(null);
+  hud.note(null);
+  // The first night is worth watching; from the second on it may be hurried.
+  hud.say(night && s.day > 1 && firstTime("hurry") ? "點一下畫面，夜晚會走快一點。" : null);
+  point(null);
+  meet(s);
+  remember();
+  enter(night ? "night" : "busy");
+  hud.outlook(null, false);
+  hud.sync(s, goal, null);
+  // The rules already know how the night ends; the player should not.
+  hud.cracked(cracks);
+  await director.play(events, s, goal);
+  reveal(events);
+  if (run !== s) return;
+  switch (s.phase) {
+    case "build": return ready();
+    case "choose": return choose(s);
+    default: return finish(s, goal);
+  }
+}
+
+// ---- mornings ----
+
+function choose(s: State) {
+  queued = null;
+  hud.say(null);
+  enter("choose");
+  playMood("choose", s.day);
+  const cracked = s.light < need(s), left = CRACKS - s.cracks;
+  open("choose", `
+    <h2 class="${cracked ? "bad" : ""}">${cracked ? "玻璃裂了" : "天亮了"}</h2>
+    <p class="sub">${cracked ? `再裂 ${left} 次就會碎。` : ""}選一樣，帶進第 ${s.day + 1} 天。</p>
+    <div class="choices">${s.offer.map((o, i) => {
+      if (o.t === "law") return `<button class="choice" data-do="take" data-i="${i}"><span class="seal" aria-hidden="true">${LAWS[o.id].name[0]}</span><b>${LAWS[o.id].name}</b><p>${LAWS[o.id].text}</p></button>`;
+      const k = KINDS[o.id];
+      return `<button class="choice" data-do="take" data-i="${i}" style="--c:${k.tint}"><canvas width="240" height="240" data-mesh="${o.id}2"></canvas><b>新建築：${k.name}</b><p>${k.rule}</p></button>`;
+    }).join("")}</div>`);
+  sfx.offer();
+  stage.adapt();
+}
+async function take(i: number) {
+  const s = run;
+  if (!s || phase !== "choose") return;
+  const offer = s.offer[i];
+  step(s, { t: "take", i });
+  if (!offer) return;
+  sfx.take();
+  close();
+  remember();
+  // A mended crack closes again before the day begins.
+  if (offer.t === "law" && offer.id === "mend") void stage.tween(0.9, (k) => (stage.cracks[s.cracks] = 1 - k));
+  director.blessing(offer, s.cracks);
+  dawnOf(s);
+}
+/** Starts the day the state is standing in. */
+function dawnOf(s: State) {
+  playMood("day", s.day);
+  setDusk(0);
+  enter("busy");
+  director.begin(s, need(s));
+  void director.daylight(s, 0.8);
+  ready();
+  const omen = omenOf(s);
+  // The omen speaks once what was chosen has had its moment.
+  if (omen) void stage.wait(0.9).then(() => run === s && s.phase === "build" && director.omen(omen));
+}
+
+function finish(s: State, goal: number) {
+  queued = null;
+  hud.say(null);
+  const won = s.phase === "won";
+  void (won ? director.triumph() : director.shatter()).then(() => {
+    if (run !== s) return;
+    enter("end");
+    const best = s.day > save.bestDay || (s.day === save.bestDay && s.total > save.bestLight);
+    if (best) (save.bestDay = s.day), (save.bestLight = s.total);
+    const opened = won && !daily && s.rank === save.open && save.open < MAX_RANK ? `<p class="sub">難度 ${++save.open} 開放了。</p>` : "";
+    if (daily && (!save.daily || save.daily.date !== daily || s.total > save.daily.light)) save.daily = { date: daily, day: s.day, light: s.total, won };
+    persist();
+    playMood(won ? "title" : "end");
+    const days = won ? s.day : s.day - 1;
+    open("end", `
+      <h2>${won ? (s.day > LAST_DAY ? `第 ${s.day} 天，城還在` : "十二天，城還在") : days ? `沙漏碎了。這座城撐了 ${days} 天` : "沙漏碎了"}</h2>
+      ${opened || (won ? "" : `<p class="sub">最後一晚 ${fmt(s.light)}／${fmt(goal)} 光</p>`)}
+      <div class="tally"><div><b>${fmt(s.total)}</b><span>一共的光</span></div><div><b>${fmt(s.tally.best)}</b><span>最亮的一夜</span></div><div><b>${fmt(s.tally.built)}</b><span>蓋了幾棟</span></div><div><b>${fmt(s.tally.smashed)}</b><span>碎了幾棟</span></div></div>
+      ${found.length ? `<p class="sub">這局發現：${found.map((id) => SECRETS[id].name).join("、")}</p>` : ""}
+      <div class="ends">${won ? `<button class="btn go big" data-do="onward">繼續蓋下去</button>` : `<button class="btn go big" data-do="again">再蓋一座</button>`}<button class="btn big" data-do="title">回標題</button></div>`);
+  });
+}
+function onward() {
+  const s = run;
+  if (!s) return;
+  close();
+  stage.wide = 0;
+  step(s, { t: "onward" });
+  remember();
+  choose(s);
+}
+
+function begin(date: string | null) {
+  daily = date;
+  found = [];
+  queued = held = stage.hand = null;
+  const seed = date ? [...`沙漏城${date}`].reduce((h, c) => Math.imul(h ^ c.codePointAt(0)!, 16777619), 2166136261) : (Math.random() * 2 ** 31) | 0;
+  run = newGame(seed, date ? 0 : save.rank);
+  remember();
+  close();
+  void raise(run);
+}
+/** Brings a city on stage out of the dark. */
+async function raise(s: State) {
+  enter("busy");
+  stage.exhibit = stage.omen = stage.hint = null;
+  stage.wide = 0;
+  stage.lamps = stage.chill = 0;
+  await stage.tween(0.25, (k) => (stage.fade = 1 - k));
+  stage.show(s);
+  stage.hour = 0.35;
+  stage.sand = 1;
+  void stage.tween(0.7, (k) => (stage.fade = k));
+  if (s.phase === "choose") {
+    hud.sync(s, need(s), null);
+    director.begin(s, need(s));
+    return choose(s);
+  }
+  if (s.phase === "won") return finish(s, need(s));
+  dawnOf(s);
+}
+
+// ---- title ----
+
+/** A city worth looking at: something of everything, and nothing that would break. */
+function showcase(): State {
+  const s = newGame(5), put = (kind: Kind, lv: number, c: number, r: number) => (s.grid[cell(c, r)] = { id: s.next++, kind, lv, age: 0 });
+  s.laws.soft = 9;
+  const rows: [Kind, number][][] = [
+    [["garden", 2], ["house", 2], ["mill", 3], ["house", 4], ["bell", 3], ["garden", 3], ["house", 1]],
+    [["mill", 1], ["bell", 2], ["house", 3], ["bell", 5], ["garden", 4], ["house", 2], ["lamp", 2]],
+    [["house", 1], ["lamp", 3], ["mirror", 3], ["garden", 2], ["house", 3], ["bell", 1]],
+  ];
+  rows.forEach((row, r) => row.forEach(([kind, lv], i) => put(kind, lv, r < 2 ? i : i + 1, r)));
+  // Third row has no room at the edges.
+  for (const c of [0, COLS - 1]) s.grid[cell(c, 2)] = null;
+  put("lamp", 4, CENTER, 3);
+  return s;
+}
+let shown: State = showcase();
+let turning = false;
+
+function title() {
+  run = null;
+  held = queued = stage.hand = null;
+  hud.say(null);
+  hud.note(null);
+  point(null);
+  stage.exhibit = stage.omen = stage.hint = null;
+  stage.wide = 1;
+  shown = showcase();
+  stage.show(shown);
+  stage.hour = 1.9;
+  stage.sand = 0.55;
+  stage.flow = 0.5;
+  stage.lamps = stage.chill = 0;
+  stage.fade = 1;
+  for (const b of stage.bodies.values()) b.lit = 0.25;
+  enter("title");
+  playMood("title");
+  welcome();
+}
+function welcome() {
+  const kept = save.run, done = save.daily?.date === today() ? save.daily : null;
+  open("title", `
+    <div><h1 class="logo">沙漏城</h1><p class="pitch">城市住在沙漏裡。<br>每天傍晚，都要翻一次。</p></div>
+    <div><div class="menu">
+      ${kept ? `<button class="btn go big" data-do="resume">繼續第 ${kept.day} 天</button><button class="btn" data-do="start">重新開始</button>` : `<button class="btn go big" data-do="start">開始</button>`}
+      ${save.open ? `<div class="rank"><button class="btn round" data-do="easier" aria-label="降低難度">−</button><span>難度 <b>${save.rank}</b><small>${save.rank ? `每晚要的光多 ${Math.round((RANK_STEP ** save.rank - 1) * 100)}%` : "原本的樣子"}</small></span><button class="btn round" data-do="harder" aria-label="提高難度">＋</button></div>` : ""}
+      <button class="btn" data-do="daily">今日挑戰${done ? `<small>最好：${done.won ? "撐過十二天" : `第 ${done.day} 天`}</small>` : ""}</button>
+      <div class="two"><button class="btn" data-do="gallery">${ICON.book}圖鑑</button><button class="btn" data-do="settings">${ICON.gear}設定</button></div>
+    </div>
+    <p class="best">${save.bestDay ? `最遠到過 <b>第 ${save.bestDay} 天</b>` : "點一下沙漏，把它翻過去。"}</p></div>`);
+  frame();
+}
+/** Turning the glass on the title is the whole idea of the game in one move. */
+async function turnTitle() {
+  if (turning || phase !== "title") return;
+  turning = true;
+  const s = shown, events = step(s, { t: "flip" }).filter((e) => e.t === "flip" || e.t === "fall" || e.t === "fuse" || e.t === "settle" || e.t === "ring" || e.t === "count" || e.t === "dawn");
+  director.begin(s, Infinity);
+  await director.play(events, s, Infinity);
+  turning = false;
+  Object.assign(s, { phase: "build", day: 1, light: 0, cracks: 0 });
+  if (phase !== "title" || shown !== s) return;
+  stage.wide = 1;
+  playMood("title");
+  void stage.tween(3, (k) => ((stage.hour = 0.35 + 1.5 * k), (stage.sand = 1 - 0.4 * k)));
+}
+
+// ---- collection and settings ----
+
+let look: { kind: Kind; lv: number; night: boolean } = { kind: "house", lv: 1, night: false };
+let back: () => void = title;
+
+function gallery() {
+  back = title;
+  enter("show");
+  const { kind, lv, night } = look, k = KINDS[kind], known = save.met.includes(`${kind}${lv}`);
+  void stage.g.load(`${kind}${lv}`, true);
+  stage.exhibit = { mesh: `${kind}${lv}`, turn: stage.exhibit?.turn ?? 0.5, lit: night ? 1 : 0, hour: night ? 4 : 1.5 };
+  open("show", `
+    <div class="tabs"><button class="btn" aria-selected="true">建築</button><button class="btn" data-do="secrets">祕密 ${save.secrets.length}／${Object.keys(SECRETS).length}</button><button class="btn round" data-do="lamp" aria-label="${night ? "看白天" : "看晚上"}">${night ? ICON.sun : ICON.moon}</button><button class="btn round" data-do="back" aria-label="關閉">${ICON.close}</button></div>
+    <div class="plaque sheet">
+      <div class="tabs"><button class="btn round" data-do="smaller" aria-label="小一級">${ICON.prev}</button><h2>${known ? k.sizes[lv - 1] : "還沒蓋過"}</h2><button class="btn round" data-do="larger" aria-label="大一級">${ICON.next}</button></div>
+      <p style="--c:${k.tint}">${pips(lv)}　${k.rule}</p>
+      <div class="kinds">${KIND_IDS.map((id) => `<button class="btn${id === kind ? " on" : ""}" data-do="kind" data-kind="${id}">${KINDS[id].name}</button>`).join("")}</div>
+    </div>`);
+  frame();
+}
+function secrets() {
+  open("sheet", `<div class="sheet"><button class="btn round x" data-do="gallery" aria-label="關閉">${ICON.close}</button><h2>祕密</h2><ul class="secrets">${(Object.keys(SECRETS) as SecretId[]).map((id) => (save.secrets.includes(id) ? `<li class="got"><b>${SECRETS[id].name}</b>${SECRETS[id].done}</li>` : `<li><b>？</b>${SECRETS[id].hint}</li>`)).join("")}</ul></div>`);
+}
+const SWITCHES = { sfx: "音效", music: "音樂", fast: "動作快一點", follow: "畫面跟著沙漏轉", calm: "減少晃動" } as const;
+function settings() {
+  const playing = run !== null;
+  open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button><h2>設定</h2>
+    <div>${(Object.keys(SWITCHES) as (keyof typeof SWITCHES)[]).map((id) => `<button class="toggle" data-do="switch" data-id="${id}" aria-pressed="${save[id]}">${SWITCHES[id]}</button>`).join("")}</div>
+    <ol class="how"><li>每蓋一棟，用掉一份沙。沙流完，城就翻過去。</li><li>同樣的三棟靠在一起，合併變大。</li><li>每掉 1 格，光多一倍。每掉 3 格，最前面多碎一棟。</li><li>每晚的光要夠，不夠玻璃就裂。裂三次就碎。</li></ol>
+    ${playing ? `<div class="foot"><button class="btn" data-do="title">存檔，回標題</button><button class="btn" data-do="again">放棄，重新開始</button></div>` : ""}</div>`);
+}
+
+const DO: Record<string, (e: HTMLElement) => void> = {
+  start: () => begin(null),
+  again: () => begin(daily),
+  daily: () => begin(today()),
+  resume: () => ((run = save.run), (daily = save.runDaily), (found = []), close(), void raise(run!)),
+  title,
+  onward,
+  gallery,
+  secrets,
+  settings: () => ((back = welcome), settings()),
+  back: () => (run ? close() : back()),
+  easier: () => ((save.rank = Math.max(0, save.rank - 1)), persist(), welcome()),
+  harder: () => ((save.rank = Math.min(save.open, save.rank + 1)), persist(), welcome()),
+  take: (e) => void take(Number(e.dataset.i)),
+  lamp: () => ((look.night = !look.night), gallery()),
+  smaller: () => ((look.lv = look.lv > 1 ? look.lv - 1 : MAX_LEVEL), gallery()),
+  larger: () => ((look.lv = (look.lv % MAX_LEVEL) + 1), gallery()),
+  kind: (e) => ((look.kind = e.dataset.kind as Kind), gallery()),
+  switch: (e) => {
+    const id = e.dataset.id as keyof typeof SWITCHES;
+    save[id] = !save[id];
+    e.setAttribute("aria-pressed", String(save[id]));
+    persist();
+    applySettings();
+  },
+};
+
+// ---- input ----
+
+/** A blueprint being dragged: which, where it was picked up, and whether it has really moved. */
+let drag: { i: number; x: number; y: number; moved: boolean; was: boolean } | null = null;
+/** Under a fingertip nothing can be seen, so the blueprint floats above it. */
+const lifted = (e: PointerEvent) => stage.cellAt(e.clientX, e.clientY - (e.pointerType === "mouse" ? 0 : 58));
+const playing = () => (phase === "play" || phase === "busy") && !screen.classList.contains("on");
+
+function release(e: PointerEvent) {
+  const at = drag && !drag.moved ? null : lifted(e);
+  if (held !== null && at && playing()) return void (sfx.drop(), act({ t: "build", hand: held, c: at[0], r: at[1] }));
+  aim(null);
+}
+$("#cards").addEventListener("pointerdown", (e) => {
+  const card = (e.target as HTMLElement).closest<HTMLElement>(".card");
+  if (!card || !playing()) return;
+  const i = Number(card.dataset.i);
+  drag = { i, x: e.clientX, y: e.clientY, moved: false, was: held === i };
+  hud.say(null);
+  point(null);
+  pick(i);
+});
+window.addEventListener("pointermove", (e) => {
+  if (!playing()) return;
+  if (drag) {
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 10) return;
+    drag.moved = true;
+    return aim(lifted(e));
+  }
+  if (e.target !== canvas) return void (held === null && e.pointerType === "mouse" && inspect(null));
+  if (held !== null) aim(e.pointerType === "mouse" || e.buttons ? lifted(e) : null);
+  else if (e.pointerType === "mouse") inspect(stage.at(e.clientX, e.clientY));
+});
+window.addEventListener("pointerup", (e) => {
+  if (!drag) return;
+  const { moved, was } = drag;
+  if (moved) release(e);
+  // A second tap on the same card puts it back.
+  else if (was) pick(null);
+  drag = null;
+});
+window.addEventListener("pointercancel", () => ((drag = null), aim(null)));
+canvas.addEventListener("pointerdown", (e) => {
+  if (phase === "title") return void turnTitle();
+  if (phase === "night") return void (stage.speed = (save.fast ? 1.7 : 1) * 2.6);
+  if (!playing()) return;
+  if (held !== null) return aim(lifted(e));
+  const at = stage.g.pick(e.clientX, e.clientY, 1.2);
+  const who = stage.crowd.greet(at[0], at[1]);
+  if (who) return sfx.chirp(who);
+  const id = stage.at(e.clientX, e.clientY);
+  if (e.pointerType !== "mouse") inspect(id === stage.hover ? null : id);
+});
+canvas.addEventListener("pointerup", (e) => {
+  applySettings();
+  if (held !== null && !drag) release(e);
+});
+screen.addEventListener("click", (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>("[data-do]");
+  if (!el) return void (phase === "title" && screen.dataset.kind === "title" && turnTitle());
+  sfx.click();
+  DO[el.dataset.do!]!(el);
+});
+$("#menu").addEventListener("click", () => (sfx.page(), settings()));
+$("#flip").addEventListener("click", () => phase === "play" && void act({ t: "flip" }));
+const peeker = $("#peek");
+peeker.addEventListener("pointerdown", (e) => (peeker.setPointerCapture(e.pointerId), peek(true)));
+for (const t of ["pointerup", "pointercancel", "lostpointercapture"] as const) peeker.addEventListener(t, () => peek(false));
+
+/** Cell steered with the arrow keys. */
+let cursor: [number, number] = [CENTER, 0];
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (screen.classList.contains("on") && (run || phase === "show") && phase !== "choose" && phase !== "end") return DO.back!(screen);
+    if (held !== null) return pick(null);
+    if (playing()) settings();
+    return;
+  }
+  if (!playing() || !run) return;
+  const step_ = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] } as Record<string, [number, number]>)[e.key];
+  const n = Number(e.key);
+  if (n >= 1 && n <= run.hand.length) pick(n - 1);
+  else if (e.key === "f" || e.key === "F") return void act({ t: "flip" });
+  else if (e.key === "p" || e.key === "P") return void (e.repeat || peek(true));
+  else if ((e.key === "Enter" || e.key === " ") && held !== null && document.activeElement?.tagName !== "BUTTON") return void act({ t: "build", hand: held, c: cursor[0], r: cursor[1] });
+  else if (!step_) return;
+  if (step_) {
+    const c = Math.max(0, Math.min(COLS - 1, cursor[0] + step_[0]));
+    let r = Math.max(0, Math.min(ROWS - 1, cursor[1] + step_[1]));
+    while (!inside(c, r)) r += r > (ROWS - 1) / 2 ? 1 : -1;
+    cursor = [c, r];
+    e.preventDefault();
+  }
+  if (held !== null) aim(cursor);
+});
+window.addEventListener("keyup", (e) => (e.key === "p" || e.key === "P") && peek(false));
+window.addEventListener("blur", () => peek(false));
+window.addEventListener("resize", () => (stage.resize(), frame()));
+window.addEventListener("contextmenu", (e) => e.preventDefault());
+// Phones take the graphics memory back from pages left in the background. The run is saved, so starting over loses nothing.
+canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
+canvas.addEventListener("webglcontextrestored", () => location.reload());
+document.addEventListener("visibilitychange", () => pauseAudio(document.hidden));
+for (const t of ["pointerdown", "pointerup", "keydown"] as const) window.addEventListener(t, unlockAudio);
+
+// ---- opening ----
+
+stage.onFrame = (dt) => hud.place(dt);
+stage.crowd.onDrop = sfx.tumble;
+stage.crowd.onOpen = sfx.umbrella;
+applySettings();
+stage.resize();
+{
+  const bar = $("#load i"), meshes = ["plate", "ledge", "frame", "clock", "folk", ...new Set(showcase().grid.flatMap((p) => (p ? [meshOf(p)] : [])))];
+  let built = 0, sky = 0;
+  const progress = () => (bar.style.width = `${(sky * 0.45 + (built / meshes.length) * 0.55) * 100}%`);
+  await Promise.all([stage.g.open((k) => ((sky = k), progress())), ...meshes.map((m) => stage.g.load(m).then(() => (built++, progress())))]);
+}
+prepareAudio();
+title();
+stage.update(0);
+stage.tune();
+stage.start();
+screen.classList.add("on");
