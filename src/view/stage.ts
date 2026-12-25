@@ -199,9 +199,9 @@ export class Stage {
   private snapped = true;
   private last = 0;
   private running = false;
-  /** Whether this is something held in the hand, that gets warm and runs on a battery, and when anything last happened on it. */
-  private handheld = matchMedia("(pointer: coarse)").matches;
-  private stirred = 0;
+  /** When the screen last asked for a picture, and the shortest time it ever took to ask again. */
+  private beat = -Infinity;
+  private pulse = Infinity;
   private frames = 0;
   private clock = 0;
   /** As many pixels as this machine draws with ease, found out at the start. */
@@ -321,52 +321,52 @@ export class Stage {
   start() {
     if (this.running) return;
     this.running = true;
-    this.last = this.stirred = performance.now();
-    for (const t of ["pointerdown", "pointermove", "keydown"] as const) window.addEventListener(t, () => (this.stirred = performance.now()), { passive: true });
+    this.last = performance.now();
     const frame = (now: number) => {
       requestAnimationFrame(frame);
-      if (!this.settled) this.stirred = now;
-      // While the player only looks and thinks, half the pictures will do for a phone.
-      const idle = this.handheld && now - this.stirred > 2500;
+      this.pulse = Math.min(this.pulse, now - this.beat);
+      this.beat = now;
       // The fastest screens get every second picture: an even pace looks smoother than a hurried, ragged one.
-      if (now - this.last < (idle ? 28 : 9.5)) return;
+      if (now - this.last < 9.5) return;
       const real = Math.min(0.05, (now - this.last) / 1000);
       this.last = now;
       if (document.hidden) return;
       this.studio.shift()?.();
-      // A slow pace that was chosen says nothing about what the machine can do.
-      if (!idle) this.measure(real);
+      this.measure(real);
       this.update(real);
       this.render();
       this.onFrame(real);
     };
     requestAnimationFrame(frame);
   }
-  /** Nothing large is moving. */
-  private get settled() {
-    return !this.tweens.length && !this.debris.length && this.trauma < 0.02;
+  /** The pace lately, as a share of sixty a second, or of what the screen allows: a phone saving its battery stops at thirty, however fast it could draw. */
+  private get pace() {
+    return this.frames / this.clock / Math.min(60, 1000 / this.pulse);
   }
   private measure(dt: number) {
     if (dt <= 0 || this.g.busy) return;
     this.clock += dt;
-    // Only a machine that is really struggling gets help in the middle of play.
-    if (++this.frames > 150 && this.frames / this.clock < 34) this.adapt();
+    if (++this.frames <= 150) return;
+    if (this.pace < 0.87) this.adapt();
+    // What was long ago counts for less and less.
+    else if (this.frames > 300) (this.frames /= 2), (this.clock /= 2);
   }
   /**
-   * Looks back at the pace since last time and picks a resolution for what comes next.
-   * The change itself costs a moment, so it belongs in a pause, where nobody feels it.
+   * Looks back at the pace lately and picks a resolution for what comes next. A pace that drops is seen to at once;
+   * sharpness comes back only in a pause, where nobody feels the change.
    */
   adapt() {
-    const { g } = this, n = this.frames, fps = n / this.clock;
+    const { g, pace } = this, n = this.frames, least = g.floor / 2;
     this.frames = this.clock = 0;
     if (n < 120 || !this.steady) return;
-    if (fps < 52) {
-      if (g.budget > g.floor) g.budget = Math.max(g.floor, g.budget * 0.75);
-      else if (g.quality > 0) g.quality--;
-      // A soft city is worse to play than a slow one, up to a point.
-      else if (fps < 30 && g.budget > 1e6) g.budget *= 0.78;
-      else return;
-    } else if (fps > 58 && g.budget < this.best) g.budget = Math.min(this.best, g.budget * 1.15);
+    if (pace < 0.87) {
+      // The pace comes first: spare pixels go, then finery, and in the end the city may even grow a little soft.
+      // Every change is felt, so one that fits how far behind we are beats a string of small ones.
+      const spare = g.budget > g.floor, far = pace < 0.7;
+      if (!spare && !g.quality && g.budget <= least) return;
+      if (spare || far || !g.quality) g.budget = Math.max(spare && !far ? g.floor : least, g.budget * Math.max(0.5, Math.min(0.8, pace ** 1.5)));
+      if (!spare || far) g.quality = far ? 0 : Math.max(0, g.quality - 1);
+    } else if (pace > 0.97 && g.budget < this.best) g.budget = Math.min(this.best, g.budget * 1.15);
     else return;
     this.resize();
   }
@@ -624,7 +624,7 @@ export class Stage {
     // Same meshes side by side save the renderer from switching.
     draws.sort((a, b) => (a.ghost ? 1 : 0) - (b.ghost ? 1 : 0) || (a.mesh < b.mesh ? -1 : a.mesh > b.mesh ? 1 : 0));
     return {
-      ...base, vessel: !this.shattered, calm: this.settled,
+      ...base, vessel: !this.shattered, calm: !this.tweens.length && !this.debris.length && this.trauma < 0.02,
       sand: { low: lv.low, high: lv.high, flow: this.flow, slope: 0.35 * (1 - Math.abs(Math.sin(this.spin))) * (this.sand > 0.02 ? 1 : 0.5), g, drop, spread: 0.8 },
       wounds: WOUNDS.map(([x, y, z], i) => [x, y, z, this.cracks[i]!]),
       shocks: this.shocks.map((s) => {
