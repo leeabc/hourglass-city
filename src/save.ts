@@ -1,5 +1,6 @@
 /** Everything remembered between visits. */
 import type { SecretId } from "./content.ts";
+import { revive } from "./rules.ts";
 import type { State } from "./rules.ts";
 
 export interface Save {
@@ -34,7 +35,8 @@ function load(): Save {
   const base = structuredClone(fresh);
   base.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   try {
-    return { ...base, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Save>) };
+    const kept = { ...base, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Save>) };
+    return { ...kept, run: kept.run && revive(kept.run) };
   } catch {
     return base; // corrupt or blocked storage: start clean
   }

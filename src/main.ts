@@ -1,13 +1,13 @@
-import { CRACKS, KIND_IDS, KINDS, LAST_DAY, LAWS, MAX_LEVEL, MAX_RANK, RANK_STEP, SECRETS } from "./content.ts";
-import type { Kind, SecretId } from "./content.ts";
-import { CENTER, cell, clone, COLS, forecast, inside, landing, need, newGame, omenOf, ROWS, smashEvery, step } from "./rules.ts";
+import { CRACKS, GLORY, KIND_IDS, KINDS, LAST_DAY, LAWS, MAX_LEVEL, MAX_RANK, ODDS, RANK_STEP, SECRETS, STAKE_IDS, STAKES, WAGER_FROM } from "./content.ts";
+import type { Kind, SecretId, StakeId } from "./content.ts";
+import { brightest, CENTER, cell, clone, COLS, forecast, inside, landing, need, newGame, omenOf, ROWS, smashEvery, stakes, step } from "./rules.ts";
 import type { Action, Event, State } from "./rules.ts";
 import { pauseAudio, playMood, prepareAudio, setDusk, setVolumes, sfx, unlockAudio } from "./audio.ts";
 import { Director } from "./director.ts";
 import { open as openGpu } from "@leeabc/engine";
 import { GLSL } from "./gfx/glsl.ts";
 import { firstTime, persist, save, today } from "./save.ts";
-import { $, fmt, Hud, pips } from "./view/hud.ts";
+import { $, fmt, Hud, pips, times } from "./view/hud.ts";
 import type { Outlook } from "./view/hud.ts";
 import { ICON } from "./view/icons.ts";
 import { colX, meshOf, rowY, Stage } from "./view/stage.ts";
@@ -34,7 +34,7 @@ try {
 const hud = new Hud(stage), director = new Director(stage, hud);
 const screen = $("#screen"), toast = $("#toast"), finger = $("#finger"), canvas = stage.canvas;
 
-type Phase = "boot" | "title" | "play" | "busy" | "night" | "choose" | "end" | "show";
+type Phase = "boot" | "title" | "play" | "busy" | "night" | "choose" | "wager" | "end" | "show";
 let phase: Phase = "boot";
 let run: State | null = null;
 let daily: string | null = null;
@@ -67,8 +67,10 @@ function frame() {
   if (phase === "title" || phase === "boot") stage.insets = wide ? { top: 10, right: 10, bottom: 10, left: W * 0.4 } : { top: (box(".pitch")?.bottom ?? H * 0.25) + 14, right: 0, bottom: H - (box(".menu")?.top ?? H * 0.6) + 14, left: 0 };
   else if (phase === "show") stage.insets = { top: 70, right: 0, bottom: (screen.querySelector(".plaque")?.clientHeight ?? 0) + 30, left: 0 };
   else if (phase === "end") stage.insets = { top: 10, right: 0, bottom: wide ? H * 0.36 : H * 0.42, left: 0 };
-  else stage.insets = hud.insets(phase === "night" || phase === "choose");
+  else stage.insets = hud.insets(phase === "night" || phase === "choose" || phase === "wager");
   if (phase === "choose") stage.insets.bottom = Math.min(H * 0.55, wide ? 300 : 330);
+  const table = box(".table");
+  if (table) wide ? (stage.insets.right = W - table.left + 14) : (stage.insets.bottom = H - table.top + 8);
 }
 function applySettings() {
   stage.speed = save.fast ? 1.7 : 1;
@@ -83,8 +85,9 @@ function open(kind: string, html: string) {
   screen.classList.add("on");
   hud.pictures(screen);
 }
+/** Clears the screen, and with it whatever was folded away. */
 function close() {
-  screen.classList.remove("on");
+  screen.classList.remove("on", "away");
   screen.innerHTML = "";
 }
 
@@ -143,6 +146,7 @@ function foresee(s: State) {
     const top = Math.max(1, ...s.grid.map((p) => (p?.kind === kind ? p.lv : 0)));
     for (let lv = 1; lv <= Math.min(MAX_LEVEL, top + 1); lv++) void stage.g.load(`${kind}${lv}`);
   }
+  if (s.day >= WAGER_FROM) void stage.g.load("wager");
 }
 function meet(s: State) {
   for (const p of s.grid) if (p && !save.met.includes(meshOf(p))) save.met.push(meshOf(p));
@@ -289,7 +293,8 @@ function choose(s: State) {
   const cracked = s.light < need(s), left = CRACKS - s.cracks;
   open("choose", `
     <h2 class="${cracked ? "bad" : ""}">${cracked ? "玻璃裂了" : "天亮了"}</h2>
-    <p class="sub">${cracked ? `再裂 ${left} 次就會碎。` : ""}選一樣，帶進第 ${s.day + 1} 天。</p>
+    <p class="sub">${cracked ? `再裂 ${left} 次就會碎。` : ""}${s.offer.length ? `選一樣，帶進第 ${s.day + 1} 天。` : "法則都學完了。"}</p>
+    ${s.offer.length ? "" : `<button class="btn go big" data-do="take" data-i="0">迎接第 ${s.day + 1} 天</button>`}
     <div class="choices">${s.offer.map((o, i) => {
       if (o.t === "law") return `<button class="choice" data-do="take" data-i="${i}"><span class="seal" aria-hidden="true">${LAWS[o.id].name[0]}</span><b>${LAWS[o.id].name}</b><p>${LAWS[o.id].text}</p></button>`;
       const k = KINDS[o.id];
@@ -302,16 +307,88 @@ async function take(i: number) {
   const s = run;
   if (!s || phase !== "choose") return;
   const offer = s.offer[i];
-  step(s, { t: "take", i });
-  if (!offer) return;
+  if (!step(s, { t: "take", i }).length) return;
   sfx.take();
   close();
   remember();
   // A mended crack closes again before the day begins.
-  if (offer.t === "law" && offer.id === "mend") void stage.tween(0.9, (k) => (stage.cracks[s.cracks] = 1 - k));
-  director.blessing(offer, s.cracks);
+  if (offer?.t === "law" && offer.id === "mend") void stage.tween(0.9, (k) => (stage.cracks[s.cracks] = 1 - k));
+  if (offer) director.blessing(offer, s.cracks);
+  if (s.phase !== "wager") return dawnOf(s);
+  enter("wager");
+  hud.cracked(s.cracks);
+  tossing = true;
+  await stage.wait(1.1);
+  if (run === s) await deal(s);
+}
+
+// ---- the wager ----
+
+/** The stake that lies on the table until the first flip. */
+let staking: StakeId = "sand";
+/** The small hourglass is on the move, and nobody may touch anything. */
+let tossing = false;
+/** A finger that came down before this moment meant something else, perhaps the button that was there before. */
+let armed = 0;
+let pressed = 0;
+/** Said once in a lifetime, for as long as the first wager is on the table. */
+let news = false;
+
+/** The small golden hourglass comes, and with it the table. */
+async function deal(s: State) {
+  tossing = true;
+  enter("wager");
+  playMood("wager");
+  await director.table(s);
+  tossing = false;
+  if (run !== s) return;
+  news = firstTime("wager");
+  if (!stakes(s).includes(staking)) staking = "sand";
+  table(s, true);
+}
+/** Stakes, ladder and the two ways to go on. `fresh` buttons take a moment before they obey. */
+function table(s: State, fresh = false) {
+  const { stake, rung } = s.wager!, id = stake ?? staking, { prize, cost } = STAKES[id], best = s.grid.find((p) => p?.id === brightest(s)), open_ = stakes(s);
+  const price = id === "house" && best ? `碎掉最亮的「${KINDS[best.kind].sizes[best.lv - 1]}」` : cost, odds = ODDS[rung];
+  if (fresh) armed = performance.now() + 650;
+  open("wager", `<div class="table sheet${fresh ? " fresh" : ""}" style="--c:${GLORY[Math.max(0, rung - 1)]!.c}">
+    <h2>翻沙賭局${s.star > 1 ? `<small>星光 ${times(s.star)}</small>` : ""}</h2>
+    ${news ? `<p class="news">翻贏了，這一局的光永遠變亮；翻輸了，就付代價。</p>` : ""}
+    ${stake ? "" : `<div class="stakes">${STAKE_IDS.map((x, i) => `<button class="btn" data-do="stake" data-id="${x}" aria-pressed="${x === id}"${open_.includes(x) ? "" : " disabled"}>${STAKES[x].name}<small>${open_.includes(x) ? `最高 ${times(STAKES[x].prize[4])}` : x === "crack" ? "玻璃撐不住" : "還沒有房子"}</small><kbd>${i + 1}</kbd></button>`).join("")}</div>`}
+    <ol class="rungs">${prize.map((p, i) => `<li class="${i < rung ? "won" : i === rung ? "next" : ""}" style="--c:${GLORY[i]!.c};--i:${i}"><b>${times(p)}</b><small>${Math.round(ODDS[i]! * 100)}%</small></li>`).join("")}</ol>
+    <p class="price">${!odds ? "到頂了，帶它回家吧。" : rung ? `輸了：${times(prize[rung - 1]!)} 沒了，${price}` : `輸了：${price}`}</p>
+    <div class="ways"><button class="btn big" data-do="stop">${rung ? `收手<small>帶走 ${times(prize[rung - 1]!)}</small>` : "不賭<small>直接天亮</small>"}</button>${odds ? `<button class="btn go big" data-do="toss">${rung ? "再翻一次" : "翻！"}<small>${Math.round(odds * 100)}% 會贏</small></button>` : ""}</div>
+  </div>`);
+  if (!tossing) director.threaten(id, s);
+  frame();
+}
+function lay(id: StakeId) {
+  if (!run || tossing || run.wager?.stake || !stakes(run).includes(id)) return;
+  staking = id;
+  table(run);
+  screen.querySelector<HTMLElement>(`[data-id="${id}"]`)!.focus();
+}
+/** Carries out one decision at the table and shows what comes of it. */
+async function gamble(on: boolean) {
+  const s = run;
+  if (!s?.wager || phase !== "wager" || tossing || pressed < armed || screen.dataset.kind !== "wager") return;
+  const events = step(s, on ? (s.wager.stake ? { t: "again" } : { t: "bet", stake: staking }) : { t: s.wager.stake ? "bank" : "pass" });
+  if (!events.length) return void sfx.nope();
+  meet(s);
+  remember();
+  tossing = true;
+  news = false;
+  screen.querySelector(".table")!.classList.add("busy");
+  await director.play(events, s, need(s));
+  applySettings();
+  tossing = false;
+  reveal(events);
+  if (run !== s) return;
+  if (s.phase === "wager") return table(s, true);
+  close();
   dawnOf(s);
 }
+
 /** Starts the day the state is standing in. */
 function dawnOf(s: State) {
   playMood("day", s.day);
@@ -338,11 +415,13 @@ function finish(s: State, goal: number) {
     if (daily && (!save.daily || save.daily.date !== daily || s.total > save.daily.light)) save.daily = { date: daily, day: s.day, light: s.total, won };
     persist();
     playMood(won ? "title" : "end");
+    const sky = s.stars.length ? `<p class="sub">天上多了 ${s.stars.length} 顆星，星光 ${times(s.star)}</p>` : "";
     const days = won ? s.day : s.day - 1;
     open("end", `
       <h2>${won ? (s.day > LAST_DAY ? `第 ${s.day} 天，城還在` : "十二天，城還在") : days ? `沙漏碎了。這座城撐了 ${days} 天` : "沙漏碎了"}</h2>
       ${opened || (won ? "" : `<p class="sub">最後一晚 ${fmt(s.light)}／${fmt(goal)} 光</p>`)}
       <div class="tally"><div><b>${fmt(s.total)}</b><span>一共的光</span></div><div><b>${fmt(s.tally.best)}</b><span>最亮的一夜</span></div><div><b>${fmt(s.tally.built)}</b><span>蓋了幾棟</span></div><div><b>${fmt(s.tally.smashed)}</b><span>碎了幾棟</span></div></div>
+      ${sky}
       ${found.length ? `<p class="sub">這局發現：${found.map((id) => SECRETS[id].name).join("、")}</p>` : ""}
       <div class="ends">${won ? `<button class="btn go big" data-do="onward">繼續蓋下去</button>` : `<button class="btn go big" data-do="again">再蓋一座</button>`}<button class="btn big" data-do="title">回標題</button></div>`);
   });
@@ -378,12 +457,18 @@ async function raise(s: State) {
   stage.hour = 0.35;
   stage.sand = 1;
   void stage.tween(0.7, (k) => (stage.fade = k));
+  hud.outlook(null, false);
   if (s.phase === "choose") {
     hud.sync(s, need(s), null);
     director.begin(s, need(s));
     return choose(s);
   }
   if (s.phase === "won") return finish(s, need(s));
+  if (s.phase === "wager") {
+    hud.sync(s, need(s), null);
+    director.begin(s, need(s));
+    return deal(s);
+  }
   dawnOf(s);
 }
 
@@ -497,10 +582,13 @@ const DO: Record<string, (e: HTMLElement) => void> = {
   gallery,
   secrets,
   settings: () => ((back = welcome), settings()),
-  back: () => (run ? close() : back()),
+  back: () => (!run ? back() : phase === "wager" ? table(run) : close()),
   easier: () => ((save.rank = Math.max(0, save.rank - 1)), persist(), welcome()),
   harder: () => ((save.rank = Math.min(save.open, save.rank + 1)), persist(), welcome()),
   take: (e) => void take(Number(e.dataset.i)),
+  stake: (e) => lay(e.dataset.id as StakeId),
+  toss: () => void gamble(true),
+  stop: () => void gamble(false),
   lamp: () => ((look.night = !look.night), gallery()),
   smaller: () => ((look.lv = look.lv > 1 ? look.lv - 1 : MAX_LEVEL), gallery()),
   larger: () => ((look.lv = (look.lv % MAX_LEVEL) + 1), gallery()),
@@ -566,7 +654,7 @@ window.addEventListener("pointerup", (e) => {
 window.addEventListener("pointercancel", () => ((drag = press = null), aim(null)));
 canvas.addEventListener("pointerdown", (e) => {
   if (phase === "title") return void turnTitle();
-  if (phase === "night") return void (stage.speed = (save.fast ? 1.7 : 1) * 2.6);
+  if (phase === "night" || tossing) return void (stage.speed = (save.fast ? 1.7 : 1) * 2.6);
   if (!playing()) return;
   if (held !== null) {
     const at = under(e, false), h = stage.hint;
@@ -597,7 +685,7 @@ screen.addEventListener("click", (e) => {
   sfx.click();
   DO[el.dataset.do!]!(el);
 });
-$("#menu").addEventListener("click", () => (sfx.page(), settings()));
+$("#menu").addEventListener("click", () => tossing || (sfx.page(), settings()));
 $("#flip").addEventListener("click", () => phase === "play" && void act({ t: "flip" }));
 const peeker = $("#peek");
 peeker.addEventListener("pointerdown", (e) => (peeker.setPointerCapture(e.pointerId), peek(true)));
@@ -607,9 +695,17 @@ for (const t of ["pointerup", "pointercancel", "lostpointercapture"] as const) p
 let cursor: [number, number] = [CENTER, 0];
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    if (phase === "wager") return void (tossing || (screen.dataset.kind === "wager" ? settings() : DO.back!(screen)));
     if (screen.classList.contains("on") && (run || phase === "show") && phase !== "choose" && phase !== "end") return DO.back!(screen);
     if (held !== null) return pick(null);
     if (playing()) settings();
+    return;
+  }
+  if (phase === "wager" && !e.repeat) {
+    const id = STAKE_IDS[Number(e.key) - 1];
+    if (id) lay(id);
+    else if (e.key === "f" || e.key === "F") void gamble(true);
+    else if (e.key === "Enter" && document.activeElement?.tagName !== "BUTTON") void gamble(false);
     return;
   }
   if (!playing() || !run) return;
@@ -635,6 +731,7 @@ window.addEventListener("resize", () => (stage.resize(), frame()));
 window.addEventListener("contextmenu", (e) => e.preventDefault());
 document.addEventListener("visibilitychange", () => pauseAudio(document.hidden));
 for (const t of ["pointerdown", "pointerup", "keydown"] as const) window.addEventListener(t, unlockAudio);
+for (const t of ["pointerdown", "keydown"] as const) window.addEventListener(t, () => (pressed = performance.now()), true);
 
 // ---- opening ----
 

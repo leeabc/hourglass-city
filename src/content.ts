@@ -55,6 +55,21 @@ export const MAX_RANK = 8;
 /** Every step of difficulty multiplies the light asked for. */
 export const RANK_STEP = 1.12;
 
+export type StakeId = "sand" | "house" | "crack";
+/** Night after which the small golden hourglass first offers a wager, and how many nights pass from one to the next. */
+export const WAGER_FROM = 18, WAGER_EVERY = 3;
+/** Chance of winning each flip. The ladder is the same for every stake; what waits on its rungs is not. */
+export const ODDS = [0.75, 0.66, 0.58, 0.5, 0.42] as const;
+/** Buildings that cannot be built on the day after a small wager is lost. */
+export const STAKE_SAND = 3;
+/** What can be staked, and by how much all light of the run is multiplied on each rung. */
+export const STAKES: Record<StakeId, { name: string; cost: string; prize: readonly [number, number, number, number, number] }> = {
+  sand: { name: "小賭", cost: `今天少蓋 ${STAKE_SAND} 棟`, prize: [1.3, 1.7, 2.3, 3.2, 5] },
+  house: { name: "中賭", cost: "碎掉最亮的一棟", prize: [1.5, 2.2, 3.5, 6, 12] },
+  crack: { name: "豪賭", cost: "玻璃多一道裂痕", prize: [2, 3.5, 7, 15, 40] },
+};
+export const STAKE_IDS = Object.keys(STAKES) as StakeId[];
+
 export type LawId =
   | "soft" | "echo" | "roots" | "gossip" | "pillar" | "shovel" | "cushion" | "chain" | "quad" | "neck" | "reflect" | "twin"
   | "lonely" | "crowd" | "chime" | "still" | "mason" | "wide" | "net" | "mend" | "thrift" | "dusk" | "fair" | "giant" | "swarm" | "far" | "smith";

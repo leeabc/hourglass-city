@@ -11,6 +11,7 @@ import { MIRROR } from "./models/mirror.ts";
 import { dressed } from "./models/parts.ts";
 import { SCENERY } from "./models/scenery.ts";
 import { STONE } from "./models/stone.ts";
+import { WAGER } from "./models/wager.ts";
 
 /** Eight paints as far apart as paints can be, each with a wall behind that its buildings stand out against. */
 const FAMILIES: Record<Kind, Model[]> = {
@@ -24,6 +25,6 @@ const FAMILIES: Record<Kind, Model[]> = {
   mill: dressed(MILL, "#11706a", "#2c7871", "#2ff0d8"),
 };
 export const MODELS: Record<string, Model> = {
-  ...SCENERY,
+  ...SCENERY, wager: WAGER,
   ...Object.fromEntries(Object.entries(FAMILIES).flatMap(([kind, list]) => list.map((m, i) => [`${kind}${i + 1}`, m] as const))),
 };

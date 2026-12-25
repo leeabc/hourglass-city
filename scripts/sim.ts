@@ -1,7 +1,11 @@
-/** Plays thousands of runs with players of different skill, to see where the difficulty really is. */
-import { LAST_DAY, LIGHT } from "../src/content.ts";
-import type { LawId } from "../src/content.ts";
-import { COLS, ROWS, at, canBuild, clone, family, forecast, inside, landing, lights, need, newGame, step } from "../src/rules.ts";
+/**
+ * Plays thousands of runs with players of different skill, to see where the difficulty really is.
+ * `bun run sim 60 seasoned,novice` plays the twelve days; `bun run sim 120 wager` plays on without an end and compares ways to bet.
+ */
+import { availableParallelism } from "node:os";
+import { LAST_DAY, LIGHT, ODDS } from "../src/content.ts";
+import type { LawId, StakeId } from "../src/content.ts";
+import { COLS, ROWS, at, brightest, canBuild, clone, family, forecast, inside, landing, lights, need, newGame, stakes, step } from "../src/rules.ts";
 import type { Action, State } from "../src/rules.ts";
 
 const GOOD: LawId[] = ["shovel", "pillar", "chain", "neck", "still", "chime", "fair", "roots", "gossip", "echo", "quad", "dusk", "crowd", "twin", "reflect", "soft", "wide", "net", "mason", "giant", "swarm", "cushion", "far", "smith", "thrift", "lonely"];
@@ -77,7 +81,61 @@ export function lottery(seed: number) {
   return () => ((x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0) / 4294967296;
 }
 
-if (import.meta.main) {
+// ---- the wager ----
+
+/** Stops after so many wins; without a stake it likes, it passes. */
+const goingFor = (rungs: number, stake: (s: State) => StakeId | null): Bot => (s) => {
+  if (s.wager!.stake) return { t: s.wager!.rung < rungs ? "again" : "bank" };
+  const id = stake(s);
+  return id ? { t: "bet", stake: id } : { t: "pass" };
+};
+/** A crack in a whole glass, one house among many, or a slow morning: whatever is easiest to do without. */
+const bearable = (s: State): StakeId => {
+  const all = lights(s, undefined, null), top = all.find((x) => x.id === brightest(s))?.light ?? 0;
+  return !s.cracks ? "crack" : top < all.reduce((n, x) => n + x.light, 0) / 4 ? "house" : "sand";
+};
+export const GAMBLERS = {
+  never: () => ({ t: "pass" }),
+  sensible: goingFor(2, bearable),
+  reckless: goingFor(ODDS.length, (s) => (stakes(s).includes("crack") ? "crack" : null)),
+} satisfies Record<string, Bot>;
+type Gambler = keyof typeof GAMBLERS;
+/** Nobody waits for a run that lucky to end. */
+const FOREVER = 250;
+
+/** The last day of one run, for every way to bet. Up to the first wager they are one and the same run. */
+function fates(seed: number, rank: number) {
+  const first = newGame(seed, rank), early = player("seasoned", lottery(seed));
+  while (first.phase !== "over" && first.phase !== "wager") step(first, early(first));
+  return Object.fromEntries(Object.entries<Bot>(GAMBLERS).map(([name, bets]) => {
+    const s = clone(first), bot = player("seasoned", lottery(seed + 1));
+    while (s.phase !== "over" && s.day < FOREVER) step(s, s.phase === "wager" ? bets(s) : bot(s));
+    return [name, s.day];
+  })) as Record<Gambler, number>;
+}
+/** Shares the runs out among all processors and prints how far each way to bet gets. */
+async function compare(runs: number, rank: number) {
+  const seeds = Array.from({ length: runs }, (_, i) => 1000 + i * 77), ends: Record<Gambler, number>[] = [];
+  await Promise.all(Array.from({ length: Math.min(runs, availableParallelism() - 1) }, async () => {
+    const hand = new Worker(import.meta.url);
+    for (let seed = seeds.shift(); seed !== undefined; seed = seeds.shift()) {
+      const { promise, resolve } = Promise.withResolvers<Record<Gambler, number>>();
+      hand.onmessage = (e: MessageEvent<Record<Gambler, number>>) => resolve(e.data);
+      hand.postMessage([seed, rank]);
+      ends.push(await promise);
+    }
+    hand.terminate();
+  }));
+  console.log(`last day of ${runs} seasoned runs, difficulty ${rank}\n${"".padEnd(9)}${["least", "tenth", "median", "best tenth", "most"].map((h) => h.padStart(12)).join("")}`);
+  for (const name of Object.keys(GAMBLERS) as Gambler[]) {
+    const days = ends.map((e) => e[name]).sort((a, b) => a - b), at = (share: number) => String(days[Math.min(runs - 1, Math.floor(runs * share))]).padStart(12);
+    console.log(name.padEnd(9) + [0, 0.1, 0.5, 0.9, 1].map(at).join(""));
+  }
+}
+
+if (!Bun.isMainThread) self.onmessage = (e: MessageEvent<[number, number]>) => self.postMessage(fates(...e.data));
+else if (import.meta.main && process.argv[3] === "wager") await compare(Number(process.argv[2]), Number(process.env.RANK ?? 0));
+else if (import.meta.main) {
   const runs = Number(process.argv[2] ?? 60), rank = Number(process.env.RANK ?? 0), rand = lottery(7);
   for (const name of (process.argv[3]?.split(",") ?? ["seasoned", "casual", "novice"]) as Skill[]) {
     const bot = player(name, rand);

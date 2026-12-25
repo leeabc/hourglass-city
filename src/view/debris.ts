@@ -1,4 +1,4 @@
-/** What is left of a smashed building: twelve pieces that tumble, bounce on the plate and sink into the sand. */
+/** What is left of a smashed building, or of anything else built to the size of one: twelve pieces that tumble, bounce on the plate and sink into the sand. */
 import { SEEDS } from "@leeabc/engine";
 import { waist } from "../gfx/glass.ts";
 import { mul, trs } from "@leeabc/engine/math";
@@ -11,13 +11,14 @@ export class Debris {
   age = 0;
   readonly shards = new Float32Array(SEEDS.length * 16);
   private list: Shard[];
-  constructor(readonly mesh: string, x: number, y: number, turned: boolean, up: number, power: number, readonly life = 2.6) {
+  /** `scale` is how much larger than a building it stood. */
+  constructor(readonly mesh: string, x: number, y: number, turned: boolean, up: number, power: number, readonly life = 2.6, private scale = 1) {
     const s = turned ? -1 : 1;
     this.list = SEEDS.map((q) => {
       // What hits the floor first bounces highest.
       const h = 0.5 - q[1] * s * up;
       return {
-        p: [x + q[0] * s, y + q[1] * s, q[2]],
+        p: [x + q[0] * s * scale, y + q[1] * s * scale, q[2] * scale],
         v: [q[0] * s * between(3, 7) * power + between(-0.6, 0.6), up * (between(0.6, 2.4) + h * 2.6) * power, q[2] * between(2, 6) + between(0.2, 1.6)],
         r: [0, 0, turned ? Math.PI : 0], w: [between(-7, 7), between(-7, 7), between(-9, 9)],
         // Each piece turns about its own middle.
@@ -27,7 +28,7 @@ export class Debris {
     this.pack();
   }
   private pack() {
-    const size = Math.min(1, Math.max(0, (this.life - this.age) / 0.7));
+    const size = Math.min(1, Math.max(0, (this.life - this.age) / 0.7)) * this.scale;
     this.list.forEach((s, i) => this.shards.set(mul(trs(s.p, s.r, size), s.seat), i * 16));
   }
   /** False once nothing is left. */

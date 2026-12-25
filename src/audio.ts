@@ -3,7 +3,7 @@
 import type { Kind, OmenId } from "./content.ts";
 import type { Job } from "./gfx/models/scenery.ts";
 
-export type Mood = "title" | "day" | "night" | "choose" | "end" | "off";
+export type Mood = "title" | "day" | "night" | "choose" | "wager" | "end" | "off";
 
 let ctx: AudioContext | null = null;
 let noise: AudioBuffer, kit: Kit, cues: Desk, sfxBus: Bus, musicBus: Bus;
@@ -762,6 +762,99 @@ export const sfx = {
     d.roll(kit.celesta, [4, 7, 9, 14], 0.07, { at: 0.04, len: 1.8, vol: 0.2, send: 0.8 });
     d.strike(kit.bell, { f: hz(0), at: 0.04, len: 2, vol: 0.17, send: 0.9 });
   }),
+
+  /** The small golden hourglass rises: wheels wake under it, and a chord opens that nobody has heard by day. */
+  rise: cue((d) => {
+    duck(d, 0.15, 1.8, 1);
+    d.air({ f: 180, to: 3600, over: 1.45, len: 1.7, vol: 0.9, rise: 1.4, q: 1.1, send: 0.6 });
+    for (let i = 0; i < 13; i++) d.strike(kit.cog, { f: (i % 2 ? 150 : 190) * (1 + i * 0.03), at: 1.4 * (1 - (1 - i / 13) ** 1.7), len: 0.1, vol: 0.2, send: 0.4 });
+    d.chord(kit.strings, [-9, -5, -2], { len: 3.4, vol: 0.6, rise: 1.4, hold: 1.8, send: 0.8 });
+    d.chord(kit.harmonica, [2, 5, 9], { at: 0.5, len: 3.2, vol: 0.3, rise: 1, hold: 1.5, send: 1.1 });
+    d.roll(kit.harp, [-2, 0, 2, 5, 7, 9, 12, 14], 0.12, { at: 0.5, len: 2, vol: 0.18, send: 0.9 });
+    d.strike(kit.bell, { f: hz(5), at: 1.5, len: 3.4, vol: 0.32, send: 1.1 });
+    d.strike(kit.drum, { f: 50, at: 1.5, len: 1, vol: 0.5, send: 0.8 });
+    for (const [i, step] of [16, 19, 21].entries()) d.strike(kit.glass, { f: hz(step), at: 1.5 + i * 0.09, len: 0.9, vol: 0.09, send: 1.2 });
+  }),
+  /** The flip is thrown. Under it lies a tone that strains upwards for as long as it turns. */
+  spin: cue((d, rung: number, seconds: number) => {
+    const len = seconds + 0.5, base = rung - 6;
+    duck(d, 0.12, len, 0.8);
+    d.strike(kit.iron, { f: 150, len: 0.8, vol: 0.26, send: 0.6 });
+    d.air({ f: 2600, to: 260, over: seconds * 0.7, at: 0.3, len: seconds * 0.8, vol: 0.9, rise: 0.12, q: 0.9, send: 0.4 });
+    d.air({ of: kit.sand.buf, f: 5200, to: 2200, over: seconds, at: 0.3, len, vol: 0.4, rise: 0.2, hold: seconds * 0.6, send: 0.3 });
+    d.strike(kit.strings, { f: hz(base - 7), to: hz(base - 5), over: len, at: 0.3, len, vol: 0.34 + 0.04 * rung, rise: seconds * 0.7, hold: seconds, send: 0.6 });
+    d.strike(kit.strings, { f: hz(base - 3), to: hz(base - 1), over: len, at: 0.3, len, vol: 0.26 + 0.04 * rung, rise: seconds * 0.8, hold: seconds, send: 0.7 });
+    if (rung > 2) d.strike(kit.harmonica, { f: hz(base + 8), to: hz(base + 11), over: len, at: 0.3, len, vol: 0.08 + 0.02 * rung, rise: seconds * 0.9, hold: seconds, send: 1.1 });
+  }),
+  /** One tooth of the ratchet passes. `k` is how far the flip has come: the slower it turns, the heavier each one falls. */
+  tooth: cue((d, k: number) => {
+    d.strike(kit.cog, { f: (330 - 190 * k) * jitter(0.03), len: 0.07 + 0.09 * k, vol: 0.2 + 0.22 * k, send: 0.15 + 0.35 * k });
+    if (k > 0.45) d.strike(kit.wood, { f: 900 - 300 * k, len: 0.05, vol: 0.1 + 0.1 * k, send: 0.5 });
+  }),
+  heart: cue((d, rung: number, k: number) => {
+    d.level = 1;
+    for (const [at, vol] of [[0, 1], [0.17 - 0.012 * rung, 0.65]] as const) {
+      d.strike(kit.drum, { f: 44 + 5 * rung + 10 * k, at, len: 0.34, vol: (0.42 + 0.06 * rung + 0.22 * k) * vol, send: 0.25 });
+      d.sub({ f: 74 + 9 * rung + 14 * k, to: 38, over: 0.1, at, len: 0.24, vol: (0.3 + 0.2 * k) * vol });
+    }
+  }),
+  /** The ratchet catches, and for a moment there is nothing at all. */
+  stop: cue((d) => {
+    d.strike(kit.iron, { f: 118, len: 0.35, vol: 0.3, send: 0.5 });
+    d.strike(kit.cog, { f: 120, len: 0.2, vol: 0.4, send: 0.4 });
+  }),
+  /** A flip won: the same call each time, a step higher in the key of the music, with more of the band behind it. */
+  prize: cue((d, rung: number) => {
+    const n = clamp(rung, 1, 5), base = penta(n - 1), last = n > 4;
+    lampsUntil = d.t + 2;
+    d.sub({ f: 110, to: 34, over: 0.35, len: 0.9 + 0.2 * n, vol: 0.45 + 0.1 * n });
+    d.strike(kit.drum, { f: 50, len: 1, vol: 0.4 + 0.07 * n, send: 0.8 });
+    d.air({ f: 1100, to: 8200, len: 0.7, vol: 0.35 + 0.1 * n, rise: 0.1, q: 1, send: 0.9 });
+    d.roll(kit.celesta, [0, 2, 4, 7, 9, 11, 14].slice(0, 3 + n).map((s) => s + base), 0.06, { len: 1.7, vol: 0.26, send: 0.9 });
+    d.chord(kit.strings, [base - 7, base - 3, base, base + 2, base + 4], { len: 1.7 + 0.35 * n, vol: 0.5 + 0.07 * n, rise: 0.05, hold: 0.8, send: 0.8 });
+    d.strike(kit.bell, { f: hz(base + 7), at: 0.05, len: 3, vol: 0.28, send: 1.1 });
+    // Coins of sand.
+    for (let i = 0; i < 6 + n * 4; i++) d.strike(kit.glass, { f: hz(penta(9 + Math.floor(Math.random() * 7)) + base), at: 0.12 + Math.random() * (0.5 + 0.16 * n), len: 0.4, vol: 0.05, send: 1 });
+    if (n > 2) d.chord(kit.harmonica, [base + 4, base + 7, base + 9], { at: 0.08, len: 2.6, vol: 0.32, rise: 0.15, hold: 1.1, send: 1.1 });
+    for (let i = 0; i < (n - 1) * 3; i++) d.strike(kit.drum, { f: 90 * jitter(0.3), at: 0.35 + i * 0.15 * jitter(0.3), len: 0.4, vol: 0.13, send: 1.2 });
+    if (!last) return;
+    // The very top: every bell in the city, and the tune turned upwards.
+    [0, 4, 7, 11, 14].forEach((step, i) => d.strike(kit.bell, { f: hz(step), at: 0.3 + i * 0.16, len: 3.6, vol: 0.28 - 0.02 * i, send: 1.1 }));
+    TURNED.forEach((cell, c) => cell.forEach((step, i) => d.strike(kit.box, { f: hz(step + 7), at: 0.5 + c * 0.5 + i * 0.12, len: 1.6, vol: 0.2, send: 1 })));
+    d.chord(kit.strings, [-14, -7, -3, 0, 2, 4, 7], { at: 0.5, len: 4, vol: 0.8, rise: 0.2, hold: 2, send: 0.9 });
+  }),
+  /** All of it gone at once. The music falls off its notes and lies there. */
+  bust: cue((d) => {
+    duck(d, 0.03, 2, 1.2);
+    d.level = 1;
+    d.air({ f: 6000, to: 900, len: 0.3, vol: 1.9, rise: 0.001, send: 0.6 });
+    d.strike(kit.shards, { f: 1150, len: 1.6, vol: 0.75, hold: 0.4, send: 0.7 });
+    d.strike(kit.iron, { f: 240, to: 130, over: 0.8, len: 1.4, vol: 0.4, send: 0.6 });
+    d.sub({ f: 130, to: 24, over: 0.9, len: 1.8, vol: 1 });
+    d.strike(kit.drum, { f: 40, len: 1.2, vol: 0.7, send: 0.8 });
+    for (const rub of [1, 1.06, 1.414]) d.strike(kit.harmonica, { f: hz(6) * rub, to: hz(-3) * rub, over: 1.3, len: 1.8, vol: 0.13, rise: 0.02, hold: 0.5, send: 1 });
+    for (const [i, step] of [4, 2, 1, -2].entries()) d.strike(kit.strings, { f: hz(step), to: hz(step - 2), over: 0.7, at: 0.25 + i * 0.22, len: 1.1, vol: 0.32, rise: 0.04, hold: 0.25, send: 0.7 });
+    d.air({ of: kit.sand.buf, f: 5200, to: 1500, at: 0.15, len: 2, vol: 0.7, rise: 0.15, hold: 0.7, send: 0.4 });
+  }),
+  /** Sand that was meant for building runs out. */
+  drain: cue((d) => {
+    d.air({ of: kit.sand.buf, f: 4200, to: 1700, len: 2, vol: 1.2, rise: 0.1, hold: 1.2, send: 0.3 });
+    d.strike(kit.strings, { f: hz(-4), to: hz(-9), over: 1.7, len: 1.9, vol: 0.3, rise: 0.2, hold: 1, send: 0.6 });
+    for (let i = 0; i < 3; i++) d.strike(kit.drum, { f: 60 - 6 * i, at: 0.2 + i * 0.5, len: 0.5, vol: 0.4, send: 0.5 });
+  }),
+  /** What was won is safe: a warm chord, and a light that climbs through it. */
+  star: cue((d, rung: number) => {
+    duck(d, 0.3, 3, 1);
+    d.chord(kit.strings, [-14, -7, -3, 0, 2], { len: 5, vol: 0.6, rise: 0.8, hold: 2.6, send: 0.8 });
+    d.chord(kit.harmonica, [4, 7, 9], { at: 0.4, len: 4.4, vol: 0.24, rise: 1.1, hold: 2.2, send: 1.1 });
+    for (let i = 0; i < 9 + rung; i++) d.strike(kit.box, { f: hz(penta(i + 2)), at: 0.75 + 1.15 * (i / (8 + rung)) ** 0.8, len: 1.1, vol: 0.07 + 0.005 * i, send: 1 });
+  }),
+  /** One more star stands in the sky. */
+  twinkle: cue((d, rung: number) => {
+    d.roll(kit.celesta, [14, 18, 21].slice(0, 1 + Math.ceil(rung / 2)), 0.11, { len: 2.6, vol: 0.24, send: 1.1 });
+    d.strike(kit.glass, { f: hz(21), len: 1.2, vol: 0.12, send: 1.3 });
+    d.strike(kit.bell, { f: hz(0), len: 3.4, vol: 0.18, send: 1 });
+  }),
   secret: cue((d) => {
     duck(d, 0.4, 1.8, 0.6);
     d.air({ f: 700, to: 5000, len: 1, vol: 0.25, rise: 0.7, q: 2, send: 0.9 });
@@ -958,6 +1051,25 @@ const SCORES: Record<Exclude<Mood, "off">, Score> = {
         const [a, b, c, d] = form === "theme" ? MOTIF[phrase / 2]! : wander(root, root);
         notes.push(...tune("box", [a!, b!, c!, form === "theme" ? a! + 1 : d! + 1], 0.8));
       }
+      return notes;
+    },
+  },
+
+  /** A clock in an empty hall: low strings on the sixth, ticks that never tire, and a question on the music box. */
+  wager: {
+    pace: () => 0.27, level: 1.05, veil: () => 5200, send: 0.8,
+    plan: (round, last) => ({
+      roots: round ? other<readonly number[]>([[5, 5, 3, 3, 1, 1, 4, 4], [5, 5, 1, 1, 3, 3, 4, 4], [3, 3, 5, 5, 1, 1, 4, 4]], last?.roots) : [5, 5, 5, 5, 3, 3, 4, 4],
+      form: round % 2 ? "turned" : "rest",
+      harp: DROPS[2],
+    }),
+    write(phrase, { roots, form, harp }) {
+      const root = roots[phrase * 2]!, low = settle(root, -14), notes = [...held("strings", [low, low + 4], 0, PHRASE, 0.65), ...held("glass", [settle(root + 2, 0), settle(root + 8, 4)], 2, 9, 0.7)];
+      for (let at = 0; at < PHRASE; at += 2) notes.push({ at, part: "tick", step: at % 4 ? 11 : 14, vol: at % 6 ? 0.45 : 0.8 });
+      for (const at of [0, 6]) notes.push({ at, part: "heart", step: -14, vol: 0.6 }, { at: at + 1, part: "heart", step: -14, vol: 0.35 });
+      for (const [i, n] of harp.entries()) if (n >= 0) notes.push({ at: 6 + i, part: "harp", step: harpNote(root, n), vol: 0.5 * jitter(0.15) });
+      if (form === "turned" && phrase < 3) notes.push(...tune("celesta", TURNED[phrase]!, 0.55));
+      if (form === "rest" && phrase === 3) notes.push({ at: 6, part: "box", step: 15, vol: 0.5 });
       return notes;
     },
   },

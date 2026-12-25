@@ -2,8 +2,11 @@
  * The whole game without a single pixel. `step` changes the state and tells what happened, so the same
  * code drives play, the forecast under the player's finger, the balance bots and the tests.
  */
-import { BAG_COPIES, CRACKS, GOALS, HAND, KIND_IDS, LAST_DAY, LAWS, LAW_IDS, LIGHT, MAX_AGE, MAX_LEVEL, NIGHT_FUSION, OMEN_EVERY, OMEN_IDS, RANK_STEP, SAND, SMASH, STARTERS } from "./content.ts";
-import type { Kind, LawId, OmenId, SecretId } from "./content.ts";
+import {
+  BAG_COPIES, CRACKS, GOALS, HAND, KIND_IDS, LAST_DAY, LAWS, LAW_IDS, LIGHT, MAX_AGE, MAX_LEVEL, NIGHT_FUSION, ODDS, OMEN_EVERY, OMEN_IDS, RANK_STEP, SAND, SMASH,
+  STAKES, STAKE_IDS, STAKE_SAND, STARTERS, WAGER_EVERY, WAGER_FROM,
+} from "./content.ts";
+import type { Kind, LawId, OmenId, SecretId, StakeId } from "./content.ts";
 
 export const COLS = 7, ROWS = 9, CENTER = 3;
 /** Cells from the plate to the glass, by column. The middle one runs through the neck. */
@@ -41,9 +44,14 @@ export interface State {
   total: number;
   cracks: number;
   built: number;
-  phase: "build" | "choose" | "won" | "over";
+  phase: "build" | "choose" | "wager" | "won" | "over";
   offer: Offer[];
   endless: boolean;
+  /** Multiplies all light of this run, and the rung each banked wager had reached. */
+  star: number;
+  stars: number[];
+  /** The wager on the table: nothing staked yet, or so many flips won in a row. */
+  wager: { stake: StakeId | null; rung: number } | null;
   /** Tallies for the end screen and the secrets. */
   tally: { built: number; fused: number; smashed: number; chain: number; best: number; calm: number; top: number };
 }
@@ -52,6 +60,10 @@ export type Action =
   | { t: "build"; hand: number; c: number; r: number }
   | { t: "flip" }
   | { t: "take"; i: number }
+  | { t: "bet"; stake: StakeId }
+  | { t: "again" }
+  | { t: "bank" }
+  | { t: "pass" }
   | { t: "onward" };
 
 export interface Move { id: number; c: number; from: number; to: number }
@@ -68,6 +80,13 @@ export type Event =
   | { t: "crack"; light: number; need: number; cracks: number }
   | { t: "offer" }
   | { t: "taken"; offer: Offer }
+  | { t: "wager" }
+  /** `lot` is the number drawn, 0..1: anything below the chance of the rung wins. */
+  | { t: "toss"; stake: StakeId; rung: number; won: boolean; lot: number }
+  | { t: "banked"; prize: number; rung: number }
+  | { t: "paid"; stake: "sand"; grains: number }
+  | { t: "paid"; stake: "house"; id: number }
+  | { t: "paid"; stake: "crack"; cracks: number }
   | { t: "day"; day: number; omen: OmenId | null }
   | { t: "secret"; id: SecretId }
   | { t: "won" }
@@ -176,7 +195,7 @@ function flip(s: State, ev: Event[], night: Night) {
         doomed--;
         if (nets > 0) nets--, saved.push(p.id);
         else {
-          const light = LIGHT[p.lv]! * 4 * has(s, "cushion");
+          const light = Math.round(LIGHT[p.lv]! * 4 * has(s, "cushion") * s.star);
           smashed.push({ id: p.id, c, from: r, to: rows[0]!, light });
           s.light += light;
           continue;
@@ -227,10 +246,10 @@ export function family(s: State, c: number, r: number): [number, number][] {
 
 /**
  * Fuses until nothing more fits. `spot` is where the player just built; that is where the first one stands.
- * Without it the night did this, and what grew out of the fall keeps the longest fall among its parts.
+ * With a `night` the turning did this, and what grew out of the fall keeps the longest fall among its parts.
  */
 function fuse(s: State, ev: Event[], spot: readonly [number, number] | null, night?: Night) {
-  const boost = spot ? 1 : NIGHT_FUSION;
+  const boost = night ? NIGHT_FUSION : 1;
   let chain = 0;
   for (;;) {
     let best: { group: [number, number][]; kind: Kind; score: number; mine: boolean } | null = null;
@@ -253,7 +272,7 @@ function fuse(s: State, ev: Event[], spot: readonly [number, number] | null, nig
     for (const [x, y] of group) s.grid[cell(x, y)] = null;
     s.grid[cell(c, r)] = piece;
     night?.fell.set(piece.id, Math.max(0, ...old.map((p) => night.fell.get(p.id) ?? 0)));
-    const light = Math.round((LIGHT[piece.lv]! + (group.length - 3) * LIGHT[lv]! * 2) * chain * boost * (1 + has(s, "chain")));
+    const light = Math.round((LIGHT[piece.lv]! + (group.length - 3) * LIGHT[lv]! * 2) * chain * boost * (1 + has(s, "chain")) * s.star);
     s.light += light;
     s.tally.fused++;
     s.tally.chain = Math.max(s.tally.chain, chain);
@@ -271,8 +290,8 @@ function fuse(s: State, ev: Event[], spot: readonly [number, number] | null, nig
 // ---- counting ----
 
 /** How brightly every building shines tonight. Without a `night` nothing has fallen yet. */
-export function lights(s: State, night?: Night): { id: number; light: number }[] {
-  const omen = omenOf(s), kinds = new Map<Kind, number>(), out: { id: number; light: number }[] = [];
+export function lights(s: State, night?: Night, omen = omenOf(s)): { id: number; light: number }[] {
+  const kinds = new Map<Kind, number>(), out: { id: number; light: number }[] = [];
   for (const p of s.grid) if (p) kinds.set(p.kind, (kinds.get(p.kind) ?? 0) + 1);
   const crowd = Math.max(0, ...kinds.values()), fair = 1 + 0.08 * has(s, "fair") * kinds.size, dusk = s.g > 0 ? 1 + 0.6 * has(s, "dusk") : 1;
   const full = Array.from({ length: COLS * 2 }, (_, i) => {
@@ -315,7 +334,7 @@ export function lights(s: State, night?: Night): { id: number; light: number }[]
     times *= 1 + (night?.fell.get(p.id) ?? 0) * (1 + 0.5 * has(s, "chime") + (p.kind === "bell" ? 1 + has(s, "echo") : 0));
     if (night?.still.has(p.id)) times *= 1 + 0.5 * has(s, "still");
     if (omen === "envy" && kinds.get(p.kind) === crowd) times = 0;
-    out.push({ id: p.id, light: Math.round(own * times * fair * dusk) });
+    out.push({ id: p.id, light: Math.round(own * times * fair * dusk * s.star) });
   }
   return out;
 }
@@ -340,7 +359,7 @@ function offers(s: State): Offer[] {
   // A cracked glass always gets the chance of a repair.
   if (s.cracks > 1 && laws.includes("mend")) laws.unshift(...laws.splice(laws.indexOf("mend"), 1));
   const out: Offer[] = laws.slice(0, 3).map((id) => ({ t: "law", id }));
-  if (fresh.length && (s.day === 1 || roll(s) < 0.42)) out[2] = { t: "kind", id: fresh[0]! };
+  if (fresh.length && (s.day === 1 || roll(s) < 0.42)) out[Math.min(2, out.length)] = { t: "kind", id: fresh[0]! };
   return out;
 }
 
@@ -400,16 +419,59 @@ function morning(s: State, ev: Event[]) {
   s.built = 0;
   s.sand = sandPerDay(s);
   s.offer = [];
+  s.wager = null;
   s.phase = "build";
   refill(s);
   ev.push({ t: "day", day: s.day, omen: omenOf(s) });
 }
 
+// ---- the wager ----
+
+/** The building a middling wager puts at risk: the brightest as the city stands, whatever omen hangs over the day. */
+export function brightest(s: State): number | null {
+  let top: { id: number; light: number } | null = null;
+  for (const x of lights(s, undefined, null)) if (!top || x.light > top.light) top = x;
+  return top?.id ?? null;
+}
+/** What may be staked now. Nobody is asked to bet what they do not have, nor the whole run. */
+export const stakes = (s: State): StakeId[] => STAKE_IDS.filter((id) => (id === "house" ? s.grid.some(Boolean) : id === "crack" ? s.cracks + 1 < CRACKS : true));
+
+/** Flips the small hourglass once. A loss takes the stake on the new morning, and the wager is over. */
+function toss(s: State, ev: Event[], stake: StakeId, rung: number) {
+  const lot = roll(s), won = lot < ODDS[rung]!;
+  ev.push({ t: "toss", stake, rung: rung + 1, won, lot });
+  if (won) {
+    s.wager = { stake, rung: rung + 1 };
+    return;
+  }
+  const id = brightest(s);
+  morning(s, ev);
+  if (stake === "sand") {
+    s.sand -= STAKE_SAND;
+    ev.push({ t: "paid", stake, grains: STAKE_SAND });
+  } else if (stake === "crack") {
+    s.cracks++;
+    ev.push({ t: "paid", stake, cracks: s.cracks });
+  } else if (id !== null) {
+    s.grid[s.grid.findIndex((p) => p?.id === id)] = null;
+    s.tally.smashed++;
+    s.tally.calm = 0;
+    for (const p of s.grid) if (p?.kind === "stone") p.age = Math.min(MAX_AGE, p.age + 1);
+    ev.push({ t: "paid", stake, id });
+    settle(s, ev);
+    fuse(s, ev, null);
+  }
+}
+
+/** A run that has never seen a wager. Runs saved before there were any get this filled in when they are loaded. */
+const UNTRIED = { star: 1, stars: [] as number[], wager: null } as const;
+export const revive = (saved: State): State => ({ ...structuredClone(UNTRIED), ...saved });
+
 export function newGame(seed: number, rank = 0): State {
   const s: State = {
     rng: seed | 0, next: 1, rank, day: 0, g: -1, grid: Array(COLS * ROWS).fill(null), sand: 0, hand: [], bag: [],
     deck: STARTERS.flatMap((k) => Array<Kind>(BAG_COPIES).fill(k)), laws: {}, omens: [], light: 0, total: 0, cracks: 0, built: 0,
-    phase: "build", offer: [], endless: false, tally: { built: 0, fused: 0, smashed: 0, chain: 0, best: 0, calm: 0, top: 1 },
+    phase: "build", offer: [], endless: false, ...structuredClone(UNTRIED), tally: { built: 0, fused: 0, smashed: 0, chain: 0, best: 0, calm: 0, top: 1 },
   };
   const omens = shuffle(s, OMEN_IDS.filter((o) => o !== "twice"));
   // The last night always turns twice.
@@ -443,18 +505,43 @@ export function step(s: State, a: Action): Event[] {
       break;
     case "take": {
       const offer = s.offer[a.i];
-      if (s.phase !== "choose" || !offer) return ev;
-      if (offer.t === "kind") {
+      // A very long run learns every law there is. From then on there is nothing to choose, and the day simply begins.
+      if (s.phase !== "choose" || (!offer && s.offer.length)) return ev;
+      if (offer?.t === "kind") {
         s.deck.push(...Array<Kind>(BAG_COPIES).fill(offer.id));
         s.bag = shuffle(s, [...s.bag, ...Array<Kind>(BAG_COPIES).fill(offer.id)]);
-      } else {
+      } else if (offer) {
         s.laws[offer.id] = has(s, offer.id) + 1;
         if (offer.id === "mend") s.cracks--;
       }
-      ev.push({ t: "taken", offer });
+      if (offer) ev.push({ t: "taken", offer });
+      if (s.day < WAGER_FROM || (s.day - WAGER_FROM) % WAGER_EVERY) morning(s, ev);
+      else {
+        s.offer = [];
+        s.phase = "wager";
+        s.wager = { stake: null, rung: 0 };
+        ev.push({ t: "wager" });
+      }
+      break;
+    }
+    case "bet":
+      if (s.phase === "wager" && !s.wager!.stake && stakes(s).includes(a.stake)) toss(s, ev, a.stake, 0);
+      break;
+    case "again":
+      if (s.wager?.stake && s.wager.rung < ODDS.length) toss(s, ev, s.wager.stake, s.wager.rung);
+      break;
+    case "bank": {
+      if (!s.wager?.stake) return ev;
+      const { stake, rung } = s.wager, prize = STAKES[stake].prize[rung - 1]!;
+      s.star *= prize;
+      s.stars.push(rung);
+      ev.push({ t: "banked", prize, rung });
       morning(s, ev);
       break;
     }
+    case "pass":
+      if (s.wager && !s.wager.stake) morning(s, ev);
+      break;
     case "onward":
       if (s.phase !== "won") return ev;
       s.endless = true;

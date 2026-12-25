@@ -11,13 +11,14 @@ import type { M4, P3 } from "@leeabc/engine/math";
 import { Engine, GLOW } from "../gfx/engine.ts";
 import type { Draw, Frame } from "../gfx/engine.ts";
 import { keyAt, lightAt, MOON, MOONLIGHT, sunAt } from "../gfx/daylight.ts";
-import { Bulb, PLATE } from "../gfx/glass.ts";
+import { Bulb, PLATE, waist } from "../gfx/glass.ts";
 import { MODELS } from "../gfx/models.ts";
+import { HEAPS, TIP } from "../gfx/models/wager.ts";
 import { CENTER, COLS, inside, ROWS } from "../rules.ts";
 import type { Piece, State } from "../rules.ts";
 import { Crowd } from "./crowd.ts";
 import { Debris } from "./debris.ts";
-import { charm, firework, hue, meteor, motes, shroud, weather } from "./magic.ts";
+import { charm, firework, hue, meteor, motes, scaled, shroud, weather } from "./magic.ts";
 import { Sparks } from "./sparks.ts";
 
 export const colX = (c: number) => c - CENTER;
@@ -125,6 +126,30 @@ export interface Hint {
   /** Buildings that would fuse with it, and the one it would replace. */
   group: Set<number>; razed: number | null; ok: boolean;
 }
+/** The small golden hourglass while a wager is on. It hangs just before the neck of the glass, and so clear of every house. */
+export interface Wager {
+  y: number;
+  /** Turn in the plane of the picture, 0 upright, and how fast it is turning: the hand on its crown points at the dial. */
+  angle: number; speed: number;
+  size: number;
+  /** The dial round it: how far it has opened, and the share of it that wins. */
+  dial: number; chance: number;
+  /** Rungs won so far; the colour, the light and the crowd of sparks follow from it. */
+  rung: number;
+  flash: number;
+}
+/** Where the small hourglass hangs, how large it is there, and how far out its dial runs. */
+export const HANG = 1.9, LARGE = 1.75, DIAL = 1.36;
+/** How a place on the dial is told: what was drawn, 0..1, runs once round it, and the winning part lies about the top. */
+export const dialAngle = (lot: number, chance: number) => (chance - 2 * lot) * Math.PI;
+/** Slots for stars won, one after the other, to either side of the neck first, where they are seen by day, and then all over the sky. An upright phone has less of it to either side. */
+export function starAt(i: number): [x: number, y: number] {
+  const side = i % 2 ? 1 : -1, j = i >> 1, far = innerWidth < innerHeight ? 1.5 : 3.8;
+  // Steps by these two shares fill a square evenly, however many are taken, and never crowd two together.
+  const u = (0.42 + j * 0.7549 + side * 0.11) % 1, v = (0.3 + j * 0.5698 + side * 0.17) % 1, y = j < 3 ? 2.3 * u - 1.1 : 7 * u - 1.6;
+  return [side * (waist(y)[0] + 0.5 + far * v), y];
+}
+
 interface Tween { t: number; time: number; f: (k: number) => void; done: () => void; ease: (k: number) => number }
 /** After this hour the glass is about to turn, and nothing else may shake it. */
 const DUSKY = 2.95;
@@ -162,6 +187,14 @@ export class Stage {
   glory = 0;
   /** The light gathered so far, hanging in the waist of the glass: how clearly it is seen, its step of splendour, and how near the next one is. */
   orb = { on: 0, tier: 0, charge: 0 };
+  /** The small golden hourglass, while it is here. */
+  wager: Wager | null = null;
+  /** Where the stake is, marked in red, with the size of the mark. */
+  risk: { x: number; y: number; z: number; size: number } | null = null;
+  /** Rung of every wager won: stars that stay in the sky for the rest of the run. */
+  stars: number[] = [];
+  /** How far the camera has gone in to watch a flip, 0..1. */
+  close = 0;
   /** The vessel is gone. */
   shattered = false;
   hint: Hint | null = null;
@@ -205,6 +238,8 @@ export class Stage {
   private air: OmenId | null = null;
   /** The orb as it is drawn, always a little behind. */
   private seen = { on: 0, size: 0, c: [1, 1, 1] as P3 };
+  /** How the small hourglass runs: the turn of its rings, the sand still in its upper half, and its matrices. */
+  private trinket = { turn: 0, sand: 1, c: [1, 1, 1] as P3, parts: new Float32Array(MAX_PARTS * 16) };
 
   constructor(readonly canvas: HTMLCanvasElement, gpu: Gpu) {
     this.g = new Engine(gpu);
@@ -222,6 +257,10 @@ export class Stage {
   /** Direction things fall, in the city. */
   get gravity(): [number, number] {
     return [-Math.sin(this.spin), -Math.cos(this.spin)];
+  }
+  /** Turn that makes something in the city stand upright on the screen, whichever way the picture has been turned. */
+  private get plumb() {
+    return this.follow && this.floor > 0 ? Math.PI : 0;
   }
   /** Which plate is the floor. */
   get floor(): 1 | -1 {
@@ -243,6 +282,9 @@ export class Stage {
     this.glory = 0;
     this.omenNow = null;
     this.orb = { on: 0, tier: 0, charge: 0 };
+    this.wager = this.risk = null;
+    this.close = 0;
+    this.stars = [...s.stars];
     this.populate();
     this.crowd.settle(this.floor);
     this.snapped = true;
@@ -384,6 +426,7 @@ export class Stage {
     this.sparks.update(dt, g);
     if (this.flow > 0) this.sparks.grains({ at: [0, 0, 0.1], n: 240 * this.flow, spread: 0.09, way: g, cone: 0.1, depth: 0.12, slow: 0.5, fast: 2, life: 2.4, c: [0.72, 0.42, 0.14], to: [0.95, 0.7, 0.36], size: 0.007, weight: 0.8, drag: 0.35, bounce: 0.35, solid: 1 });
     this.crowd.update(dt, g, this.floor, this.lamps);
+    if (!this.exhibit) this.firmament();
     if (!this.exhibit && !this.shattered) this.wonders(dt);
     this.wind *= Math.exp(-dt * 1.5);
     this.gears = [this.gears[0]! + this.gearV * dt, this.gears[1]! - this.gearV * dt];
@@ -423,6 +466,9 @@ export class Stage {
     if (glory > 1 && Math.random() < dt * (glory - 1) * 0.8) meteor(sp, glory > 4 ? hue(Math.random() * 6.28) : c);
     if (glory > 2 && Math.random() < dt * (glory - 2) * 0.75) firework(sp, (Math.random() * 2 - 1) * 5, this.side * (0.6 + Math.random() * 3.6), -2.6, glory > 4 || Math.random() < 0.35 ? hue(Math.random() * 6.28) : c, 24 + glory * 4, 0.7 + Math.random() * 0.6);
 
+    if (this.risk) this.endanger(this.risk);
+    if (this.wager) this.gamble(this.wager, dt);
+
     const o = this.orb, s = this.seen, soft = Math.min(1, dt * 5), t = this.time;
     s.on += (o.on - s.on) * soft;
     s.size += (0.15 + 0.05 * Math.min(4, o.tier) + 0.13 * o.charge - s.size) * soft;
@@ -447,6 +493,82 @@ export class Stage {
     }
   }
 
+  /** Stars won stand in the sky and turn with it. The newest of each side is tied to the one before. */
+  private firmament() {
+    const sp = this.sparks, c = Math.cos(this.spin), s = Math.sin(this.spin), t = this.time, deep = -3.2, a = 0.6 + 0.4 * this.lamps;
+    const place = (i: number): P3 => {
+      const [x, y] = starAt(i);
+      return [x * c + y * s, y * c - x * s, deep];
+    };
+    this.stars.forEach((rung, i) => {
+      const p = place(i), ink = GLOW_OF[rung]!, beat = 0.85 + 0.15 * Math.sin(t * (1.1 + (i % 5) * 0.23) + i * 2), z = (0.19 + 0.04 * rung) * beat;
+      if (rung > 3) sp.hold("rays", p, z * 3.2, z * 3.2, ink, 0.2 * a, 0.2 + (i % 7) * 0.1);
+      sp.hold("flare", p, z * 3, z * 3, ink, 0.45 * a, 0.5);
+      sp.hold("wisp", p, z * 1.15, z * 1.15, ink, a, 0.5);
+      sp.hold("star", p, z * 2.6, z * 2.6, ink, a, 0.5, (i % 3) * 0.2);
+      if (rung > 2) sp.hold("star", p, z * 1.7, z * 1.7, ink, 0.7, 0.5, 0.785 + (i % 3) * 0.2);
+      if (i < 2) return;
+      const q = place(i - 2), dx = q[0] - p[0], dy = q[1] - p[1], long = Math.hypot(dx, dy);
+      if (long < 4.2) sp.hold("streak", [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, deep], 0.045, long * 0.6, scaled(ink, 0.5), 0.6, 0.5, Math.atan2(-dx, dy));
+    });
+  }
+  /** What a lost wager would cost is ringed in red, so that nobody has to guess. */
+  private endanger({ x, y, z, size }: { x: number; y: number; z: number; size: number }) {
+    // While a flip is watched from close by it would only be in the way.
+    const sp = this.sparks, beat = 0.5 + 0.5 * Math.sin(this.time * 4.2), red: P3 = [3, 0.42, 0.2], a = 1 - this.close;
+    sp.hold("ring", [x, y, z], size * (1.02 + 0.1 * beat), size * (1.02 + 0.1 * beat), red, (0.16 + 0.3 * beat) * a);
+    sp.hold("sigil", [x, y, z], size * 1.05, size * 1.05, red, 0.9 * a, 0.2);
+    sp.hold("rays", [x, y, z - 0.05], size * 1.3, size * 1.3, red, (0.12 + 0.12 * beat) * a, 0.7);
+  }
+  /** Light round the small hourglass, and the dial that shows how likely the next flip is: gold wins, embers lose. */
+  private gamble(w: Wager, dt: number) {
+    const sp = this.sparks, k = this.trinket, t = this.time, top = w.rung > 4, c = k.c, soft = Math.min(1, dt * 6), z = HANG, big = w.size / LARGE;
+    const ink = top ? hue(t * 1.6, 1.15) : GLOW_OF[Math.max(1, w.rung)]!;
+    for (const i of [0, 1, 2] as const) c[i] += (ink[i] - c[i]) * soft;
+    k.turn += dt * (0.5 + Math.min(9, Math.abs(w.speed)) * 0.55);
+    k.sand = Math.max(0.3, k.sand - dt * 0.02);
+    w.flash *= Math.exp(-dt * 3.2);
+
+    const beat = 1 + 0.04 * Math.sin(t * 2.6), glow = big * (1.35 + 0.22 * w.rung) * beat;
+    sp.hold("rays", [0, w.y, z - 0.6], glow * 1.5, glow * 1.5, c, 0.34 + 0.07 * w.rung + w.flash * 0.3, 0.35);
+    // Circles are drawn only as far round as they are opaque, so these are whole and pale rather than thin.
+    sp.hold("sigil", [0, w.y, z - 0.55], big * 1.02, big * 1.02, scaled(c, 0.5), 1, 0.3);
+    if (w.rung > 1) sp.hold("sigil", [0, w.y, z - 0.6], big * 1.95, big * 1.95, scaled(c, 0.3), 1, 0.72);
+    if (w.rung > 3) sp.hold("sigil", [0, w.y, z - 0.65], big * 2.5, big * 2.5, top ? hue(t * 1.6 + 2, 0.4) : scaled(c, 0.3), 1, 0.14);
+    // Every rung won sends two more lights round it, before and behind.
+    for (let i = 0; i < w.rung * 2; i++) for (let j = 0; j < 8; j++) {
+      const a = (i % 2 ? -1 : 1) * (t * 1.9 - j * 0.07) + i * 2.1, tip = 0.4 + i * 0.7, u = Math.cos(a), v = Math.sin(a) * 0.32, r = big * 1.02, fade = 1 - j / 8;
+      sp.hold("wisp", [(u * Math.cos(tip) - v * Math.sin(tip)) * r, w.y + (u * Math.sin(tip) + v * Math.cos(tip)) * r, z + Math.sin(a) * 0.75], 0.062 * fade * big, 0.062 * fade * big, top ? hue(i * 0.7 + t, 1.2) : c, fade * fade, 0.5);
+    }
+    if (Math.random() < dt * (5 + w.rung * 9)) {
+      const a = Math.random() * 6.283, r = 0.3 + Math.random() * 0.9, s = 0.04 + Math.random() * 0.07;
+      sp.add({ look: "star", p: [Math.cos(a) * r, w.y + Math.sin(a) * r, z + 0.4], v: [0, 0.15 * -this.floor, 0], w: s, h: s, life: 0.5 + Math.random() * 0.8, c: [...c], turn: Math.random() });
+    }
+    if (w.dial < 0.01) return;
+
+    // As many marks to each part of the dial as the odds give it.
+    const marks = 84, wins = Math.round(marks * w.chance), open = w.dial, plumb = this.plumb, at = (a: number, r: number, zz = z): P3 => [-Math.sin(a + plumb) * r, w.y + Math.cos(a + plumb) * r, zz];
+    const turn = ((w.angle + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI, luck = Math.abs(turn) < w.chance * Math.PI;
+    for (let i = 0; i < marks; i++) {
+      const won = i < wins, a = won ? ((i + 0.5) / wins - 0.5) * 2 * Math.PI * w.chance : Math.PI + ((i - wins + 0.5) / (marks - wins) - 0.5) * 2 * Math.PI * (1 - w.chance);
+      if (Math.abs(a > Math.PI ? a - 2 * Math.PI : a) > open * Math.PI) continue;
+      const away = Math.abs(((a - w.angle) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI), near = Math.max(0, 1 - away * 5), long = i % 7 === 3 ? 0.1 : 0.066, mark: P3 = won ? [2.6 + near * 3, 1.7 + near * 2.4, 0.5 + near] : [1.9 + near * 3, 0.16 + near * 0.2, 0.1 + near * 0.1];
+      sp.hold("chip", at(a, DIAL * big, z - 0.02), 0.05, long + 0.035, [0.015, 0.008, 0.015], 0.8 * open, 0.3, a + plumb);
+      sp.hold("chip", at(a, DIAL * big + near * 0.05), 0.022 + near * 0.012, long * 0.9 + near * 0.03, mark, 1, 0.3, a + plumb);
+      sp.hold("streak", at(a, DIAL * big + near * 0.05, z + 0.01), 0.1 + near * 0.05, long * 1.5 + near * 0.06, scaled(mark, 0.55), 1, 0.5, a + plumb);
+      if (won) sp.hold("wisp", at(a, DIAL * big), 0.07, 0.07, [1.5, 0.9, 0.25], 0.35, 0.5);
+    }
+    // Where winning ends stands a gem on either side.
+    for (const side of [1, -1]) sp.hold("star", at(side * Math.PI * w.chance * Math.min(1, open), DIAL * big, z + 0.02), 0.2, 0.2, [3, 2.4, 1.6], open, 0.5);
+    const tip = at(w.angle, TIP * w.size, z + 0.12), hand: P3 = luck ? [3.2, 2.2, 0.8] : [3.2, 0.6, 0.3];
+    sp.hold("star", tip, 0.3, 0.3, hand, open, 0.5, t);
+    // Turning fast, the hand draws a bow of light behind it.
+    const bow = Math.min(1.5, Math.abs(w.speed) * 0.05);
+    if (bow > 0.03) for (let j = 1; j < 26; j++) {
+      const f = 1 - j / 26, q = at(w.angle - Math.sign(w.speed) * bow * (j / 26), TIP * w.size, z + 0.1);
+      sp.hold("wisp", q, 0.12 * f, 0.12 * f, hand, f * f * 0.9, 0.5);
+    }
+  }
   /** On a small screen a blueprint is hard to tell from what stands there already: a frame says which place is meant, a red one that something has to go. */
   private mark({ c, r, razed }: Hint) {
     const beat = 0.5 + 0.5 * Math.sin(this.time * 6), e = 0.51 + 0.04 * beat, x = colX(c), y = rowY(r), ink: P3 = razed === null ? [4, 3.4, 1.9] : [3.2, 0.16, 0.1];
@@ -475,7 +597,9 @@ export class Stage {
   private fit(lo: number, hi: number, wide: number) {
     const { top, right, bottom, left } = this.insets, W = innerWidth, H = innerHeight, w = W - left - right, h = H - top - bottom;
     const scale = Math.min(h / (hi - lo), w / wide), lift = top + h / 2 - H / 2, slide = left + w / 2 - W / 2;
-    return { d: H / (2 * Math.tan(this.g.fov / 2) * scale) + 0.45, x: -slide / scale, y: (lo + hi) / 2 + lift / scale };
+    // Once the picture has turned with the glass, left is right and up is down.
+    const way = this.plumb ? -1 : 1;
+    return { d: H / (2 * Math.tan(this.g.fov / 2) * scale) + 0.45, x: (-slide * way) / scale, y: (lo + hi) / 2 + (lift * way) / scale };
   }
   private aim(dt: number) {
     const c = this.cam, s = this.side, g = this.g;
@@ -493,9 +617,14 @@ export class Stage {
     // The half being built fills the view, but whatever pokes through the neck has to stay in it.
     let reach = 1.15;
     for (const b of this.bodies.values()) reach = Math.max(reach, -s * b.y + 0.95);
+    if (this.wager) reach = Math.max(reach, DIAL + 0.5, this.risk ? -s * this.risk.y + 0.9 : 0);
     // On an upright phone every bit of width goes to the houses rather than to the glass around them.
     const broad = innerWidth < innerHeight ? 7.35 : 7.9, near = s < 0 ? this.fit(-5.05, reach, broad) : this.fit(-reach, 5.05, broad), far = this.fit(-5.35, 5.35, 8.9), k = this.wide;
     const to = { x: near.x + (far.x - near.x) * k, y: near.y + (far.y - near.y) * k, d: Math.max(near.d + (far.d - near.d) * k, near.d) };
+    if (this.close) {
+      const shot = this.fit(-DIAL - 0.75, DIAL + 0.75, DIAL * 2 + 1.1);
+      for (const v of ["x", "y", "d"] as const) to[v] += (shot[v] - to[v]) * this.close;
+    }
     if (this.snapped) Object.assign(c, to, { tilt: -s, vx: 0, vy: 0, vd: 0 });
     this.snapped = false;
     const spring = (v: number, x: number, goal: number, w: number): [number, number] => {
@@ -514,7 +643,8 @@ export class Stage {
     g.target = [c.x + sx, c.y + sy, 0];
     g.eye = [c.x + sx + Math.sin(yaw) * d, c.y + sy + Math.sin(pitch) * d, Math.cos(pitch) * Math.cos(yaw) * d];
     g.roll = (this.follow ? this.spin : 0) + Math.sin(t * 0.9) * q * 0.012;
-    g.focus = d;
+    // Watching a flip, the eye lets the city behind it blur.
+    g.focus = d - HANG * this.close;
     g.aim();
   }
 
@@ -593,6 +723,7 @@ export class Stage {
     }
     if (this.omen) this.prophecy(draws, this.omen);
     if (this.hint) this.plan(draws, this.hint);
+    if (this.wager) this.trophy(draws, this.wager);
     for (const d of this.debris) draws.push({ mesh: d.mesh, model: ident(), shards: d.shards });
     // Same meshes side by side save the renderer from switching.
     draws.sort((a, b) => (a.ghost ? 1 : 0) - (b.ghost ? 1 : 0) || (a.mesh < b.mesh ? -1 : a.mesh > b.mesh ? 1 : 0));
@@ -612,6 +743,18 @@ export class Stage {
     const lit = this.lamps, turned = Math.PI, gears = partsOf("frame", 0, (_, i) => this.gears[i]!);
     draws.push({ mesh: "plate", model: trs([0, -PLATE, 0], [0, 0, 0]), lit }, { mesh: "plate", model: trs([0, PLATE, 0], [0, 0, turned]), lit }, { mesh: "frame", model: ident(), parts: gears, lit });
     for (const [c, y] of [[3, 2.5], [2, 1.5], [1, 0.5]] as const) for (const x of [c, -c]) draws.push({ mesh: "ledge", model: trs([x, -y, 0], [0, 0, 0]) }, { mesh: "ledge", model: trs([x, y, 0], [0, 0, turned]) });
+  }
+  /** The small hourglass itself. Its sand sinks from one heap to the other, and its rings never rest. */
+  private trophy(draws: Draw[], w: Wager) {
+    const { turn, sand, c, parts } = this.trinket, sway = Math.sin(this.time * 0.9) * 0.22, heap = (at: number, wide: number, tall: number) => about(trs([0, 0, 0], [0, 0, 0], [wide, tall, wide]), [0, at, 0]);
+    parts.set(ident());
+    parts.set(heap(HEAPS[0], 1, 1.15 - sand * 0.75), 16);
+    parts.set(heap(HEAPS[1], Math.cbrt(sand), Math.cbrt(sand)), 32);
+    parts.set(partMatrix([0, 0, 0], [0, 1, 0], turn * 0.9, 0), 48);
+    parts.set(partMatrix([0, 0, 0], [1, 0, 0], -turn * 1.3, 0), 64);
+    const lit = 0.85 + w.rung * 0.1 + w.flash;
+    draws.push({ mesh: "wager", model: trs([0, w.y, HANG], [0, sway, w.angle + this.plumb], w.size), parts, lit, tint: [c[0] * 0.5, c[1] * 0.5, c[2] * 0.5], flash: [c[0] * w.flash * 0.5, c[1] * w.flash * 0.5, c[2] * w.flash * 0.5], rim: [0.26 + c[0] * 0.1, 0.17 + c[1] * 0.1, 0.05 + c[2] * 0.1] });
+    this.shine(0, w.y, [c[0] * 0.5, c[1] * 0.5, c[2] * 0.5], 0.8 + w.rung * 0.15 + w.flash);
   }
   /** The blueprint under the player's finger. */
   private plan(draws: Draw[], h: Hint) {

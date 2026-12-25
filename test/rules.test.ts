@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { CRACKS, LAST_DAY, LIGHT, MAX_AGE } from "../src/content.ts";
-import type { Kind, OmenId } from "../src/content.ts";
-import { COLS, ROWS, at, cell, clone, forecast, inside, landing, lights, need, newGame, step } from "../src/rules.ts";
+import { CRACKS, LAST_DAY, LIGHT, MAX_AGE, ODDS, STAKES, STAKE_IDS, STAKE_SAND, WAGER_EVERY, WAGER_FROM } from "../src/content.ts";
+import type { Kind, OmenId, StakeId } from "../src/content.ts";
+import { COLS, ROWS, at, cell, clone, forecast, inside, landing, lights, need, newGame, revive, sandPerDay, stakes, step } from "../src/rules.ts";
 import type { Event, State } from "../src/rules.ts";
 import { lottery, player } from "../scripts/sim.ts";
 
@@ -183,6 +183,153 @@ test("laws change the light they talk about", () => {
   const net = town([3, 0, "house"]);
   net.laws = { net: 1 };
   expect(of(step(net, { t: "flip" }), "fall")[0]).toMatchObject({ smashed: [], saved: [1] });
+});
+
+/** A small city with a wager on the table, on the morning after night 18. */
+function atTable(seed = 1): State {
+  const s = town([0, 0, "house", 2], [1, 0, "bell", 5], [1, 1, "garden", 3], [2, 0, "garden"]);
+  Object.assign(s, { rng: seed * 7919, day: WAGER_FROM, endless: true, phase: "choose", offer: [{ t: "law", id: "soft" }] });
+  step(s, { t: "take", i: 0 });
+  return s;
+}
+/** The same table, with a lot that makes the first flip come out as asked. */
+function rigged(won: boolean, stake: StakeId): State {
+  for (let seed = 1; ; seed++) {
+    const s = atTable(seed);
+    if (of(step(clone(s), { t: "bet", stake }), "toss")[0]!.won === won) return s;
+  }
+}
+
+test("the wager comes after the choice of night 18 and of every third night from then on, and one word declines it", () => {
+  const nights: number[] = [];
+  const s = town();
+  Object.assign(s, { endless: true, laws: { soft: 2 } });
+  for (s.day = 1; s.day < 30;) {
+    Object.assign(s, { phase: "choose", offer: [{ t: "law", id: "wide" }] });
+    const day = s.day, rng = s.rng, ev = step(s, { t: "take", i: 0 });
+    if (of(ev, "wager").length) {
+      nights.push(day);
+      expect(s.day).toBe(day);
+      expect(s.rng).toBe(rng);
+      expect(of(step(s, { t: "pass" }), "day")).toHaveLength(1);
+    }
+    expect(s).toMatchObject({ phase: "build", day: day + 1, wager: null, star: 1, stars: [] });
+  }
+  expect(nights).toEqual([0, 1, 2, 3].map((i) => WAGER_FROM + i * WAGER_EVERY));
+});
+
+test("every rung is won as often as its odds say", () => {
+  const tried = ODDS.map(() => 0), won = ODDS.map(() => 0);
+  for (let seed = 1; seed <= 12_000; seed++) {
+    const s = atTable(seed);
+    for (let e = of(step(s, { t: "bet", stake: "sand" }), "toss")[0]; e; e = of(step(s, { t: "again" }), "toss")[0]) {
+      tried[e.rung - 1]!++;
+      if (e.won) won[e.rung - 1]!++;
+      expect(e.won).toBe(e.lot < ODDS[e.rung - 1]!);
+    }
+  }
+  // Four standard deviations: a true coin fails this about once in sixteen thousand times, and the seeds never change.
+  ODDS.forEach((p, i) => expect(Math.abs(won[i]! / tried[i]! - p)).toBeLessThan(4 * Math.sqrt((p * (1 - p)) / tried[i]!)));
+});
+
+test("winning costs nothing, and only what is banked multiplies the light", () => {
+  for (const stake of STAKE_IDS) {
+    const s = rigged(true, stake), { sand, cracks, grid } = clone(s), before = lights(s);
+    step(s, { t: "bet", stake });
+    expect(s).toMatchObject({ phase: "wager", wager: { stake, rung: 1 }, star: 1, sand, cracks, grid });
+    const ev = step(s, { t: "bank" }), prize = STAKES[stake].prize[0];
+    expect(of(ev, "banked")).toEqual([{ t: "banked", prize, rung: 1 }]);
+    expect(s).toMatchObject({ phase: "build", star: prize, stars: [1], sand: sandPerDay(s), cracks, grid });
+    // Each light is rounded once, before and after alike.
+    lights(s).forEach((x, i) => expect(Math.abs(x.light - before[i]!.light * prize)).toBeLessThanOrEqual((1 + prize) / 2));
+  }
+});
+
+test("starlight falls on fusions too, and stacks from wager to wager", () => {
+  const s = town([1, 0, "house"], [2, 0, "house"]);
+  s.star = 3;
+  s.hand = [{ kind: "house", lv: 1 }];
+  expect(of(step(s, { t: "build", hand: 0, c: 0, r: 1 }), "fuse")[0]!.light).toBe(LIGHT[2] * 3);
+  const rich = rigged(true, "crack");
+  rich.star = 10;
+  step(rich, { t: "bet", stake: "crack" });
+  step(rich, { t: "bank" });
+  expect(rich.star).toBe(10 * STAKES.crack.prize[0]);
+});
+
+test("losing takes the stake, and never what was banked before", () => {
+  const lose = (stake: StakeId) => {
+    const s = rigged(false, stake);
+    Object.assign(s, { star: 6, stars: [2, 3] });
+    const was = clone(s), ev = step(s, { t: "bet", stake });
+    expect(s).toMatchObject({ phase: "build", day: WAGER_FROM + 1, wager: null, star: 6, stars: [2, 3] });
+    return { was, s, ev };
+  };
+  const sand = lose("sand");
+  expect(sand.s.sand).toBe(sandPerDay(sand.s) - STAKE_SAND);
+  expect(sand.s).toMatchObject({ cracks: sand.was.cracks, grid: sand.was.grid });
+  const crack = lose("crack");
+  expect(crack.s).toMatchObject({ cracks: crack.was.cracks + 1, sand: sandPerDay(crack.s), grid: crack.was.grid });
+  const house = lose("house");
+  // The great clock is the brightest, and the garden that stood on it comes down.
+  expect(of(house.ev, "paid")).toEqual([{ t: "paid", stake: "house", id: 2 }]);
+  expect(where(house.s)).toEqual(["0,0h2", "1,0g3", "2,0g1"]);
+  expect(house.s).toMatchObject({ cracks: house.was.cracks, sand: sandPerDay(house.s) });
+});
+
+test("nobody can bet the last piece of glass, or a house in an empty city", () => {
+  const s = rigged(false, "crack");
+  s.cracks = CRACKS - 1;
+  expect(stakes(s)).toEqual(["sand", "house"]);
+  const was = clone(s);
+  expect(step(s, { t: "bet", stake: "crack" })).toEqual([]);
+  expect(s).toEqual(was);
+  s.grid.fill(null);
+  expect(stakes(s)).toEqual(["sand"]);
+});
+
+test("a wager can only be played in order", () => {
+  const s = atTable();
+  for (const a of [{ t: "again" }, { t: "bank" }, { t: "flip" }, { t: "take", i: 0 }] as const) expect(step(s, a)).toEqual([]);
+  const won = rigged(true, "sand");
+  step(won, { t: "bet", stake: "sand" });
+  // Once something is staked there is no walking away unharmed, and no changing it.
+  expect(step(won, { t: "pass" })).toEqual([]);
+  expect(step(won, { t: "bet", stake: "house" })).toEqual([]);
+  won.wager!.rung = ODDS.length;
+  expect(step(won, { t: "again" })).toEqual([]);
+  step(won, { t: "bank" });
+  expect(won.star).toBe(STAKES.sand.prize[ODDS.length - 1]!);
+});
+
+test("a forecast on the eve of a wager says nothing about it", () => {
+  const s = town([0, 0, "house", 5]);
+  Object.assign(s, { day: WAGER_FROM, endless: true });
+  const { state, events } = forecast(s);
+  expect(state.phase).toBe("choose");
+  expect(events.some((e) => e.t === "wager" || e.t === "toss")).toBe(false);
+});
+
+test("a run saved before there were wagers can be played on", () => {
+  const { star, stars, wager, ...old } = town([0, 0, "house"], [1, 0, "bell"]);
+  expect([star, stars, wager]).toEqual([1, [], null]);
+  const s = revive(JSON.parse(JSON.stringify(old)) as State);
+  Object.assign(s, { day: WAGER_FROM, endless: true, phase: "choose", offer: [{ t: "law", id: "soft" }] });
+  step(s, { t: "take", i: 0 });
+  expect(s.phase).toBe("wager");
+  // What a newer run remembers is left alone.
+  expect(revive({ ...s, star: 4, stars: [1] })).toMatchObject({ star: 4, stars: [1], wager: { stake: null, rung: 0 } });
+  // Two old runs never share a sky.
+  const other = revive(old as State);
+  s.stars.push(1);
+  expect(other.stars).toEqual([]);
+});
+
+test("mornings go on when there is nothing left to learn", () => {
+  const s = town([0, 0, "house"]);
+  Object.assign(s, { day: 50, endless: true, phase: "choose", offer: [] });
+  expect(of(step(s, { t: "take", i: 0 }), "day")).toHaveLength(1);
+  expect(s).toMatchObject({ day: 51, phase: "build" });
 });
 
 test("the forecast changes nothing and tells the truth", () => {

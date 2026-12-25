@@ -1,14 +1,15 @@
 /** Acts out what the rules decided, one event after another, with picture and sound in step. */
-import { GLORY, gloryOf, KINDS, LAWS, OMENS } from "./content.ts";
-import type { Kind, OmenId } from "./content.ts";
+import { GLORY, gloryOf, KINDS, LAWS, ODDS, OMENS, STAKES } from "./content.ts";
+import type { Kind, OmenId, StakeId } from "./content.ts";
 import { playMood, setDusk, sfx } from "./audio.ts";
 import type { P3 } from "@leeabc/engine/math";
 import { rgb } from "@leeabc/engine/math";
-import { omenOf, sandPerDay } from "./rules.ts";
+import { brightest, CENTER, omenOf, sandPerDay } from "./rules.ts";
 import type { Event, Move, Offer, State } from "./rules.ts";
-import { colX, ease, GLOW_OF, rowY, WOUNDS } from "./view/stage.ts";
-import type { Body, Stage } from "./view/stage.ts";
+import { colX, DIAL, dialAngle, ease, GLOW_OF, HANG, LARGE, rowY, starAt, WOUNDS } from "./view/stage.ts";
+import type { Body, Stage, Wager } from "./view/stage.ts";
 import { Debris } from "./view/debris.ts";
+import { times } from "./view/hud.ts";
 import type { Hud } from "./view/hud.ts";
 import { beam, bolt, circle, comet, disc, FINALE, firework, gather, hue, meteor, nova, rays, runes, scaled, stars, veil, wisp } from "./view/magic.ts";
 
@@ -18,6 +19,8 @@ const TURN = 1.7, RELEASE = 1.12;
 /** How hard the city falls, cells per second squared. */
 const PULL = 30;
 const DUSK = 2.9, MOONRISE = 3.62, NIGHT = 4, DAWN = 5.35;
+/** For a wager time runs back into the dark before dawn. */
+const LATE = 4.02;
 /** Colours of the great spells: old gold, moonlight, and the violet between them. */
 const GOLD: P3 = [2.4, 1.35, 0.3], MOON: P3 = [0.5, 0.95, 2.3], VIOLET: P3 = [1.2, 0.5, 2.6];
 /** A house's own colour, bright enough to glow. */
@@ -74,8 +77,16 @@ export class Director {
         case "bonus": await this.bonus(e, goal); break;
         case "dawn": await this.dawn(); break;
         case "crack": await this.crack(e); break;
+        case "toss": await this.toss(e); break;
+        case "banked": await this.bank(e, s); break;
+        case "paid": await this.pay(e, s, goal); break;
+        // Whatever a lost wager still brings about belongs to the new day.
+        case "day":
+          this.tonight = this.tier = 0;
+          this.hud.gauge(0, goal);
       }
     }
+    if (events.some((e) => e.t === "day")) await this.wake();
   }
 
   /** The hour and the sand follow how much of the day is spent. */
@@ -504,14 +515,15 @@ export class Director {
     st.crowd.react("joy", 0, 6, 1.4, 0.55, 4);
     await this.morning(2.1);
   }
-  private async morning(time: number) {
+  /** `sand` is what the upper half is filled up to. */
+  private async morning(time: number, sand = 1) {
     const st = this.stage, h0 = st.hour, w0 = st.wide, s0 = st.sand, a0 = st.aura, lit = [...st.bodies.values()].map((b) => [b, b.lit] as const);
     st.orb.on = 0;
     await st.tween(time, (k) => {
       st.hour = h0 + (DAWN - h0) * k;
       st.lamps = 1 - k;
       st.aura = a0 + (0.45 - a0) * k;
-      st.sand = s0 + (1 - s0) * k;
+      st.sand = s0 + (sand - s0) * k;
       st.wide = w0 * (1 - Math.max(0, k * 2 - 1));
       for (const [b, l] of lit) b.lit = l * (1 - Math.max(0, k * 1.6 - 0.6));
     });
@@ -519,11 +531,19 @@ export class Director {
     st.glory = 0;
   }
   private async crack(e: Of<"crack">) {
-    const st = this.stage, i = e.cracks - 1;
+    const st = this.stage;
     this.hud.fell(e.need - e.light);
     await st.wait(0.35);
-    this.hud.cracked(e.cracks);
-    sfx.crack(e.cracks);
+    const grow = this.wound(e.cracks);
+    if (e.cracks > 2) return grow;
+    await grow;
+    await this.morning(1.5);
+  }
+  /** The glass splits once more, for the `n`-th time. */
+  private wound(n: number) {
+    const st = this.stage, i = n - 1;
+    this.hud.cracked(n);
+    sfx.crack(n);
     st.shake(0.9);
     st.strike(1);
     st.freeze(0.09);
@@ -537,10 +557,244 @@ export class Director {
     }
     st.crowd.react("fear", wx, 6, 1.5, 0.9, 9);
     void st.wait(1.7).then(() => st.crowd.react("sad", 0, 6, 2.4, 0.6));
-    const grow = st.tween(1.1, (k) => (st.cracks[i] = k), (k) => (k < 0.3 ? k * 2 : k < 0.6 ? 0.6 : 0.6 + (k - 0.6)));
-    if (e.cracks > 2) return grow;
-    await grow;
-    await this.morning(1.5);
+    return st.tween(1.1, (k) => (st.cracks[i] = k), (k) => (k < 0.3 ? k * 2 : k < 0.6 ? 0.6 : 0.6 + (k - 0.6)));
+  }
+
+  // ---- the wager ----
+
+  /** Time turns back into the night, and the small golden hourglass comes up out of the city to hang in the waist of the large one. */
+  async table(s: State) {
+    await this.stage.g.load("wager", true);
+    const st = this.stage, sp = st.sparks, rung = s.wager!.rung, h0 = st.hour < 2 ? st.hour + 5 : st.hour, a0 = st.aura, from = st.side * 2.4;
+    const w: Wager = (st.wager = { y: from, angle: 0, speed: 0, size: 0.15, dial: 0, chance: ODDS[Math.min(rung, ODDS.length - 1)]!, rung, flash: 0.6 });
+    // Yesterday's omen has had its day.
+    st.omenNow = null;
+    sfx.rise();
+    st.crowd.react("awe", 0, 6, 2.6, 0.8, 10);
+    circle(sp, [0, 0, 1.2], 2.1, GOLD, 2.6);
+    gather(sp, 0, 0, GOLD, 80, 1.35);
+    beam(sp, 0, 0, -0.5, 1.1, 7, GOLD, 2.4, 0.8);
+    void st.tween(1.5, (k) => {
+      st.hour = h0 + (LATE - h0) * k;
+      st.lamps = k;
+      st.aura = a0 + (0.9 + rung * 0.45 - a0) * k;
+      for (const b of st.bodies.values()) b.lit = Math.max(b.lit, k * 0.55);
+    });
+    const spins = st.calm ? 1 : 3;
+    await st.tween(1.5, (k) => {
+      w.y = from * (1 - k);
+      w.size = 0.15 + (LARGE - 0.15) * k;
+      w.angle = (1 - k) * spins * 2 * Math.PI;
+      w.speed = (1 - k) * -14;
+      if (k < 0.92) comet(sp, 0, w.y, st.side, GOLD);
+    }, ease.out);
+    w.angle = w.speed = 0;
+    w.flash = 1.1;
+    st.glory = rung;
+    st.punch(0.25);
+    nova(sp, [0, 0, HANG - 0.3], 5, GOLD, 1.3);
+    stars(sp, 0, 0, 1, 14, GOLD, 1.1);
+    stars(sp, 0, 0, -1, 14, GOLD, 1.1);
+    await st.tween(0.7, (k) => (w.dial = k), ease.out);
+  }
+  /** Points at what would be lost. */
+  threaten(id: StakeId, s: State) {
+    const st = this.stage, b = id === "house" ? st.bodies.get(brightest(s) ?? -1) : undefined, [x, y] = WOUNDS[s.cracks] ?? [0, 0];
+    st.risk = b ? { x: b.x, y: b.y, z: 0.66, size: 0.74 } : id === "crack" ? { x, y, z: 1.5, size: 0.8 } : null;
+  }
+
+  /** One flip: the hand runs round the dial, slower and slower, and stops exactly where the lot fell. */
+  private async toss(e: Of<"toss">) {
+    const st = this.stage, sp = st.sparks, w = st.wager!, chance = ODDS[e.rung - 1]!, time = 2.3 + e.rung * 0.5, bend = 3 + e.rung * 0.15;
+    void st.tween(0.7, (k) => (st.close = Math.max(st.close, k)));
+    sfx.spin(e.rung, time / st.speed);
+    // Drawn back first, like anything that is thrown.
+    await st.tween(0.32, (k) => ((w.angle = 0.42 * k), (w.speed = 1)), ease.out);
+    // Clear of the border by a hair at least, so that nobody has to squint.
+    const hair = 0.035, lot = e.won ? Math.min(chance - hair / 2, Math.max(hair / 2, e.lot)) : Math.min(1 - hair / 2, Math.max(chance + hair / 2, e.lot));
+    const to = dialAngle(lot, chance) - 2 * Math.PI * (st.calm ? 2 : 4 + e.rung), from = w.angle, tooth = (2 * Math.PI) / 28, last = ODDS.length;
+    let teeth = Math.floor(from / tooth), beat = 0;
+    veil(sp, 0, 0, time + 0.9, 0.34 + e.rung * 0.07);
+    st.crowd.react("awe", 0, 6, time, 0.9, 12);
+    await st.tween(time, (k) => {
+      w.angle = from + (to - from) * (1 - (1 - k) ** bend);
+      w.speed = ((to - from) * bend * (1 - k) ** (bend - 1)) / time;
+      const n = Math.floor(w.angle / tooth);
+      if (n !== teeth) sfx.tooth(k);
+      teeth = n;
+      if (k * time >= beat) {
+        sfx.heart(e.rung, k);
+        beat += Math.max(0.36, 1 - e.rung * 0.09 - k * 0.3);
+        w.flash = Math.max(w.flash, 0.12 + k * 0.25);
+        st.punch(0.03 + k * 0.05 + e.rung * 0.008);
+      }
+      st.shake(k * k * (0.02 + e.rung * 0.008));
+      // Light is drawn in, the more the nearer it comes to a decision.
+      if (Math.random() < 0.2 + k * 0.5) gather(sp, 0, 0, scaled(GLOW_OF[Math.min(last, e.rung)]!, 0.8), 1 + Math.round(k * e.rung), 0.5);
+    }, ease.line);
+    w.speed = 0;
+    sfx.stop();
+    await st.wait(0.22 + e.rung * 0.07);
+    await (e.won ? this.prize(e, w) : this.bust(e.stake));
+  }
+  /** A rung won: each one is greeted more splendidly than the one below it. */
+  private async prize(e: Of<"toss">, w: Wager) {
+    const st = this.stage, sp = st.sparks, n = e.rung, all = n > 4, c = GLOW_OF[n]!, tone = (i: number, k = 1): P3 => (all ? hue(0.5 + i * 1.25, k * 1.15) : scaled(c, k)), z = HANG - 0.3, a0 = st.aura, ink = GLORY[n - 1]!.c;
+    w.rung = n;
+    w.flash = 1.1;
+    st.glory = n;
+    sfx.prize(n);
+    st.freeze(0.05 + n * 0.02);
+    st.punch(0.3 + n * 0.1);
+    st.strike(0.1 * n);
+    st.shake(0.12 + n * 0.08);
+    st.shock(0, 0, 0.2 + n * 0.1);
+    void st.tween(1.2, (k) => (st.aura = a0 + (0.9 + n * 0.45 - a0) * k));
+    // The dark behind it keeps the colours from drowning in each other.
+    veil(sp, 0, 0, 1.6 + n * 0.3, 0.45 + n * 0.06);
+    this.hud.herald(times(STAKES[e.stake].prize[n - 1]!), n === ODDS.length ? "爬到最高了" : "現在收手，就是你的", ink, 1.7 + n * 0.15, st.spot(0, DIAL * 0.7, HANG));
+    st.sparks.flare(0, 0, scaled(c, 1.2), 1.4 + n * 0.2, 0.3);
+    for (let i = 0; i < 1 + n; i++) void st.wait(i * 0.12).then(() => nova(sp, [0, 0, z], 3 + n * 1.2 - i * 0.5, tone(i), 0.9 + n * 0.12));
+    rays(sp, [0, 0, z - 0.4], 2.4 + n * 0.8, tone(1, all ? 0.3 : 0.5), 1.8 + n * 0.3);
+    for (let i = 0; i < n; i++) circle(sp, [0, 0, z - 0.1 - i * 0.02], 1.5 + i * 0.62, tone(i * 1.4, 0.9), 1.7 + n * 0.25);
+    runes(sp, 0, 0, 1.7 + n * 0.12, 8 + n * 4, tone(2), 2 + n * 0.3, 0.16);
+    for (const up of [1, -1]) stars(sp, 0, 0, up, 8 + n * 7, c, 1 + n * 0.16);
+    sp.grains({ at: [0, 0, z], n: 700 + n * 500, spread: 0.3, slow: 1.4, fast: 3.4 + n * 0.8, depth: 0.7, life: 2.8, c: scaled(c, all ? 0.2 : 0.35), to: scaled(c, 0.6, 0.2), size: 0.009, weight: 0.14, drag: 1.3, bounce: 0.4 });
+    for (let i = 0; i < (n - 1) * 3; i++) void st.wait(0.15 + i * 0.13).then(() => firework(sp, (Math.random() * 2 - 1) * 4.8, (Math.random() * 2 - 1) * 2.6, i % 3 ? -2.6 : 1.5, i % 2 ? GOLD : tone(i), 22 + n * 4, 0.8 + Math.random() * 0.5));
+    if (n > 2) {
+      beam(sp, 0, 0, -0.5, 0.9 + n * 0.14, 7.5, tone(3, 0.6), 2.6);
+      for (let i = 0; i < n * 3; i++) void st.wait(i * 0.08).then(() => meteor(sp, tone(i)));
+    }
+    if (n > 3) for (const b of st.bodies.values()) beam(sp, b.x, b.y - st.floor * 0.9, 0.62, 0.3, 1.8, scaled(bright(b.p.kind), 0.8), 1.4 + Math.random() * 0.6, 0.8);
+    if (all) for (let i = 0; i < 12; i++) void st.wait(0.1 + i * 0.09).then(() => bolt(sp, [0, 0, HANG], [Math.cos(i * 2.4) * 3.4, Math.sin(i * 2.4) * 3.4, HANG], hue(i), 0.5));
+    st.crowd.react("dance", 0, 6, 1.6 + n * 0.6, 0.7 + n * 0.05, 8);
+    // It turns upright again the short way, and the dial already shows how likely the next flip is.
+    const lean = Math.round(w.angle / (2 * Math.PI)) * 2 * Math.PI, a1 = w.angle, c0 = w.chance, c1 = ODDS[Math.min(n, ODDS.length - 1)]!;
+    await st.wait(0.45 + n * 0.12);
+    await st.tween(0.7, (k) => ((w.angle = a1 + (lean - a1) * k), (w.chance = c0 + (c1 - c0) * k), (w.dial = n === ODDS.length ? 1 - k : 1)));
+    w.angle = 0;
+    void st.tween(0.8, (k) => (st.close = 1 - k * 0.45));
+  }
+  /** Luck fails: the small hourglass flies to pieces, and all it had promised goes out. */
+  private async bust(stake: StakeId) {
+    const st = this.stage, sp = st.sparks, up = -st.floor, red: P3 = [2.8, 0.4, 0.2], a0 = st.aura, c0 = st.close;
+    st.wager = null;
+    st.glory = 0;
+    this.hud.fold();
+    sfx.bust();
+    st.freeze(0.14);
+    st.shake(0.9);
+    st.strike(1.1);
+    st.punch(0.7);
+    st.shock(0, 0, 0.8);
+    st.debris.push(new Debris("wager", 0, 0, false, up, 1, 2.6, LARGE));
+    this.hud.herald("沒了", STAKES[stake].cost, "#ff7a5c", 1.9, st.spot(0, DIAL * 0.7, HANG));
+    sp.flare(0, 0, [3.4, 1.4, 0.7], 2.4, 0.3);
+    nova(sp, [0, 0, HANG], 6, red, 1.1);
+    for (let i = 0; i < 190; i++) {
+      const a = Math.random() * 6.283, r = Math.random() * 0.8, f = 1 + Math.random() * 5.5, s = 0.04 + Math.random() ** 2 * 0.2;
+      sp.add({ look: "shard", p: [Math.cos(a) * r, Math.sin(a) * r, HANG], v: [Math.cos(a) * f, Math.sin(a) * f + up, Math.random() * 2.4 - 0.6], w: s, h: s * (0.6 + Math.random()), life: 1.2 + Math.random() * 1.8, c: i % 3 ? [1.7, 1.05, 0.4] : [0.7, 0.8, 1], a: 0.9, weight: 0.35, drag: 0.9, turn: Math.random() * 6, spin: (Math.random() - 0.5) * 12 });
+    }
+    sp.chips(0, 0, up, 70, [1.1, 0.7, 0.22], 1.1);
+    sp.burst(0, 0, up, 40, [4, 1.6, 0.4], 1.1);
+    for (let i = 0; i < 8; i++) bolt(sp, [0, 0, HANG], [Math.cos(i * 0.785 + 0.3) * 2.2, Math.sin(i * 0.785 + 0.3) * 2.2, HANG], red, 0.3 + Math.random() * 0.4);
+    // All its sand falls at once.
+    sp.grains({ at: [0, 0, HANG - 0.4], n: 5200, spread: 0.55, way: [0, -up], cone: 1.5, slow: 0.2, fast: 2.6, depth: 0.5, life: 3, c: [1.5, 0.8, 0.22], to: [0.7, 0.4, 0.14], size: 0.009, weight: 0.7, drag: 0.4, bounce: 0.3, solid: 1 });
+    void st.tween(1.1, (k) => ((st.chill = Math.sin(k * Math.PI) * 0.6), (st.aura = a0 * (1 - k * 0.8))), ease.line);
+    st.crowd.react("fear", 0, 6, 1.6, 0.9, 9);
+    await st.wait(0.9);
+    await st.tween(0.7, (k) => (st.close = c0 * (1 - k)));
+  }
+  /** The stake is taken where everybody can see it. */
+  private async pay(e: Of<"paid">, s: State, goal: number) {
+    const st = this.stage, sp = st.sparks, up = -st.floor;
+    if (e.stake !== "house") {
+      // Sand and glass are lost far above the houses, so the camera steps back first.
+      void st.tween(1, (k) => (st.wide = k));
+      await st.wait(0.45);
+    }
+    if (e.stake === "crack") {
+      st.risk = null;
+      await this.wound(e.cracks);
+      await st.wait(0.4);
+      return;
+    }
+    if (e.stake === "sand") {
+      const s0 = st.sand, left = s.sand / sandPerDay(s);
+      sfx.drain();
+      st.flow = 2.4;
+      this.hud.word(0, up * 2.2, `少蓋 ${e.grains} 棟`, "short", 2.4);
+      await st.tween(1.7, (k) => {
+        st.sand = s0 + (left - s0) * k;
+        sp.grains({ at: [0, 0, 0.5], n: 130, spread: 0.3, way: [0, -up], cone: 0.5, slow: 0.8, fast: 3.4, depth: 0.3, life: 2.4, c: [1.3, 0.7, 0.2], to: [0.9, 0.5, 0.2], size: 0.008, weight: 0.8, drag: 0.4, bounce: 0.35, solid: 1 });
+        st.shake(0.03);
+      }, ease.both);
+      st.flow = 0;
+      return;
+    }
+    const b = st.bodies.get(e.id);
+    if (!b) return;
+    // What is left of its light turns on the brightest house.
+    const red: P3 = [2.8, 0.5, 0.2];
+    b.tone = red;
+    sfx.breath();
+    veil(sp, b.x, b.y, 1.5, 0.55);
+    for (let i = 0; i < 12; i++) wisp(sp, [0, 0, HANG - 0.4], [b.x, b.y, 0.7], red, 0.12, 0.45 + i * 0.03);
+    await st.tween(0.6, (k) => ((b.flash = k * 0.9), Math.random() < 0.5 && b.jolt(0.1 + k * 0.3)), ease.line);
+    for (let i = 0; i < 4; i++) bolt(sp, [0, 0, HANG - 0.4], [b.x, b.y, 0.7], red, 0.3 + i * 0.1);
+    st.risk = null;
+    this.smash(b, b.x + CENTER, 0, goal);
+    st.crowd.react("sad", b.x, 6, 2.2, 0.6);
+    await st.wait(1);
+  }
+  /** What was won leaves the small hourglass, climbs over the great one and stays there as a star. */
+  private async bank(e: Of<"banked">, s: State) {
+    const st = this.stage, sp = st.sparks, w = st.wager!, c = GLOW_OF[e.rung]!, [sx, sy] = starAt(s.stars.length - 1), a = st.spin, c0 = st.close, d0 = w.dial, home: P3 = [sx * Math.cos(a) + sy * Math.sin(a), sy * Math.cos(a) - sx * Math.sin(a), -3.2];
+    st.risk = null;
+    this.hud.fold();
+    sfx.star(e.rung);
+    void st.tween(0.4, (k) => (w.dial = d0 * (1 - k)));
+    gather(sp, 0, 0, c, 40 + e.rung * 14, 0.7);
+    // The camera goes back so that the whole sky is there to receive it.
+    void st.tween(1.3, (k) => ((st.close = c0 * (1 - k)), (st.wide = k)));
+    await st.tween(0.75, (k) => ((w.size = LARGE * (1 - k)), (w.angle = -k * 5), (w.flash = 0.4 + k)), ease.in);
+    st.wager = null;
+    nova(sp, [0, 0, HANG], 3.5, c, 0.9);
+    const bend = [home[0] * 0.1 - Math.sign(home[0]) * 1.4, Math.sign(home[1] || 1) * 3.4] as const;
+    sp.add({ look: "flare", p: [0, 0, HANG], w: 1.1, h: 1.1, life: 1.4, c, path: (k, p) => {
+      const q = k * k * (3 - 2 * k), u = 1 - q;
+      p[0] = 2 * u * q * bend[0] + q * q * home[0];
+      p[1] = 2 * u * q * bend[1] + q * q * home[1];
+      p[2] = u * HANG + q * home[2];
+      // A tail that hangs in the air until long after it has passed.
+      sp.add({ look: "wisp", p: [...p], w: 0.17 * (1 - k * 0.4), h: 0.17 * (1 - k * 0.4), life: 0.7, c, a: 0.7 });
+      for (let i = 0; i < 2; i++) sp.add({ look: "star", p: [p[0] + (Math.random() - 0.5) * 0.2, p[1] + (Math.random() - 0.5) * 0.2, p[2]], v: [(Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.7, 0], w: 0.12, h: 0.12, life: 0.6 + Math.random() * 0.8, c });
+    } });
+    await st.wait(1.25);
+    st.stars.push(e.rung);
+    sfx.twinkle(e.rung);
+    rays(sp, home, 2 + e.rung * 0.4, scaled(c, 0.6), 2);
+    nova(sp, home, 3 + e.rung * 0.8, c, 1.4);
+    circle(sp, home, 0.8 + e.rung * 0.14, c, 2.2);
+    for (let i = 0; i < 2 + e.rung * 2; i++) void st.wait(i * 0.1).then(() => meteor(sp, e.rung > 4 ? hue(i) : c));
+    // Its light falls on every house, from the nearest to the farthest.
+    for (const b of st.bodies.values()) void st.wait(Math.hypot(b.x - home[0], b.y - home[1]) * 0.09).then(() => ((b.tone = scaled(c, 0.6)), (b.flash = Math.max(b.flash, 0.7)), (b.lit = 1), disc(sp, b.x, b.y + st.floor * 0.46, 0.7, c, 0.9, 0.4)));
+    this.hud.herald(`星光 ${times(s.star)}`, "從今以後，每一點光都更亮", GLORY[e.rung - 1]!.c, 2.2, st.spot(0, st.side * 1.4));
+    st.crowd.react("joy", 0, 6, 2, 0.8, 5);
+    await st.wait(1.6);
+  }
+  /** The wager is over, one way or another, and the day that was held back begins. */
+  private async wake() {
+    const st = this.stage, w = st.wager, c0 = st.close;
+    st.risk = null;
+    if (w) {
+      this.hud.fold();
+      sfx.page();
+      gather(st.sparks, 0, 0, GOLD, 30, 0.5);
+      await st.tween(0.5, (k) => ((w.dial = 1 - k), (w.size = LARGE * (1 - k)), (w.angle = k * 4), (st.close = c0 * (1 - k))), ease.in);
+      st.wager = null;
+    }
+    await this.morning(1.3, st.sand);
   }
 
   // ---- days that are not like others ----

@@ -8,7 +8,20 @@ import { meshOf } from "./stage.ts";
 import type { Stage } from "./stage.ts";
 
 export const $ = <T extends HTMLElement = HTMLElement>(q: string, from: ParentNode = document) => from.querySelector<T>(q)!;
-export const fmt = (n: number) => n.toLocaleString("zh-TW");
+const UNITS = "萬億兆京垓秭穰溝澗正載極";
+/** A count of light. Long ones keep four figures and a unit, and are never rounded up: what falls short must not look like enough. */
+export function fmt(n: number) {
+  if (n < 100_000) return n.toLocaleString("zh-TW");
+  let unit = 0;
+  for (n /= 10_000; n >= 10_000 && unit < UNITS.length - 1; unit++) n /= 10_000;
+  const fine = n < 10 ? 1000 : n < 100 ? 100 : n < 1000 ? 10 : 1;
+  return (Math.floor(n * fine) / fine).toLocaleString("zh-TW") + UNITS[unit];
+}
+/** So many times as bright. */
+export function times(n: number) {
+  const fine = n < 10 ? 100 : 10;
+  return `×${n < 100 ? Math.round(n * fine) / fine : fmt(Math.round(n))}`;
+}
 export const pips = (lv: number) => `<span class="pips" aria-label="第 ${lv} 級">${"<i></i>".repeat(lv)}</span>`;
 
 interface Tag { el: HTMLElement; x: number; y: number; born: number; life: number }
@@ -45,6 +58,7 @@ export class Hud {
     $("#omen").innerHTML = omen ? `<b>${OMENS[omen].name}</b>${OMENS[omen].text}` : coming && ahead - s.day <= 2 ? `第 ${ahead} 天<b>${OMENS[coming].name}</b>${OMENS[coming].text}` : "";
     $("#omen").classList.toggle("now", !!omen);
     this.cracked(s.cracks);
+    $("#star").textContent = s.star > 1 ? `星光 ${times(s.star)}` : "";
     $("#laws").innerHTML = (Object.entries(s.laws) as [LawId, number][]).filter(([id]) => id !== "mend").map(([id, n]) => `<li title="${LAWS[id].text}"><b>${LAWS[id].name}</b>${n > 1 ? `<i>×${n}</i>` : ""}<span>${LAWS[id].text}</span></li>`).join("");
     this.shown.goal = goal;
     this.hand(s.hand, held);
@@ -106,11 +120,12 @@ export class Hud {
     void this.board.offsetWidth;
     this.board.classList.add("cheer");
   }
-  /** A great word over the middle of the picture, and what it means under it. */
-  herald(title: string, text: string, c: string, life: number) {
+  /** A great word over the middle of the picture, or round `at`, and what it means under it. */
+  herald(title: string, text: string, c: string, life: number, at?: readonly [number, number]) {
     const el = document.createElement("div");
     el.id = "herald";
-    el.style.cssText = `--c: ${c}; --life: ${life}s`;
+    el.className = at ? "near" : "";
+    el.style.cssText = `--c: ${c}; --life: ${life}s${at ? `; --x: ${at[0] - innerWidth / 2}px; --y: ${at[1]}px` : ""}`;
     el.innerHTML = `<b>${title}</b><span>${text}</span>`;
     el.addEventListener("animationend", (e) => e.target === el && el.remove());
     document.querySelector("#herald")?.remove();
@@ -194,6 +209,11 @@ export class Hud {
     this.step = step;
   }
 
+  /** Folds away what lies over the picture, for a moment that needs all of it. */
+  fold() {
+    $("#screen").classList.add("away");
+    this.stage.insets = this.insets(true);
+  }
   /** Parts of the window the panels cover, for the camera to stay clear of. */
   insets(night: boolean): Stage["insets"] {
     const W = innerWidth, H = innerHeight, b = this.board.getBoundingClientRect(), h = $("#hand").getBoundingClientRect();
