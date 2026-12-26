@@ -398,15 +398,18 @@ export class Stage {
     const dt = real * this.speed * this.slow;
     this.time += dt;
     this.g.time = this.time;
-    // Tweens may start others while they run; those begin next frame.
-    const now = this.tweens;
-    this.tweens = [];
-    for (const w of now) {
-      w.t += dt;
-      const k = Math.min(1, w.t / Math.max(1e-6, w.time));
-      w.f(w.ease(k));
-      if (k < 1) this.tweens.push(w);
-      else w.done();
+    // Whatever is staged scatters its sparks step by step, sixty steps a second, however few pictures are drawn of it.
+    for (let i = 0, steps = Math.max(1, Math.round(real * 60)); i < steps; i++) {
+      // Tweens may start others while they run; those begin with the next step.
+      const now = this.tweens;
+      this.tweens = [];
+      for (const w of now) {
+        w.t += dt / steps;
+        const k = Math.min(1, w.t / Math.max(1e-6, w.time));
+        w.f(w.ease(k));
+        if (k < 1) this.tweens.push(w);
+        else w.done();
+      }
     }
     const g = this.gravity;
     for (const b of this.bodies.values()) b.pose(dt, this.wind, this.time);
