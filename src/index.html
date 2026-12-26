@@ -16,6 +16,7 @@
 <body data-phase="boot">
 <canvas id="stage" aria-label="沙漏裡的城市"></canvas>
 <div id="float" aria-hidden="true"></div>
+<div id="beacon" hidden aria-hidden="true"></div>
 <header id="board">
   <div class="row"><b id="day"></b><span id="star"></span><span id="cracks" role="img"></span><button class="btn round" id="menu" aria-label="設定與說明"></button></div>
   <div class="light"><span><b id="now">0</b><span id="goal"></span></span><span id="may"></span></div>
@@ -33,6 +34,7 @@
 </footer>
 <div id="bubble" role="status"></div>
 <div id="say" role="status"></div>
+<div id="coach" role="status" hidden></div>
 <div id="screen" class="on" data-kind="boot"><div class="boot"><h1>沙漏城</h1><i id="load"><i></i></i><p>正在蓋城</p></div></div>
 <div id="toast" role="status"></div>
 <div id="finger" hidden aria-hidden="true"></div>

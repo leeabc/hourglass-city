@@ -42,6 +42,8 @@ export class Hud {
   private ahead = false;
   /** Place in the city the bubble points at. */
   private anchor: { x: number; y: number } | null = null;
+  /** Cell of the city that is lit up for somebody who learns. */
+  private beacon: readonly [number, number] | null = null;
   private clock = 0;
 
   constructor(private stage: Stage) {
@@ -160,6 +162,16 @@ export class Hud {
     this.bubble.classList.toggle("on", !!html);
     if (html && this.bubble.innerHTML !== html) this.bubble.innerHTML = html;
   }
+  /** Somebody at your side says what to do, and lights up the one thing it takes. */
+  coach(o: { i: number; n: number; title: string; text: string; wants: "build" | "peek" | "flip"; card: number; at: readonly [number, number] | null } | null) {
+    const el = $("#coach");
+    this.beacon = o?.at ?? null;
+    $("#beacon").hidden = !this.beacon;
+    el.hidden = !o;
+    document.body.dataset.lesson = o?.wants ?? "";
+    [...this.cards.children].forEach((e, i) => e.classList.toggle("wanted", i === o?.card));
+    if (o) el.innerHTML = `<div><b>${o.title}</b><span class="steps" aria-label="第 ${o.i + 1} 步，共 ${o.n} 步">${Array.from({ length: o.n }, (_, i) => `<i class="${i < o.i ? "done" : i === o.i ? "now" : ""}"></i>`).join("")}</span></div><p>${o.text}</p><button>跳過教學</button>`;
+  }
   say(text: string | null) {
     const el = $("#say");
     el.classList.toggle("on", !!text);
@@ -184,6 +196,11 @@ export class Hud {
       if (!b) continue;
       const [x, y] = st.spot(b.x + 0.36, b.y + 0.36), cell = Math.abs(st.spot(b.x + 1.36, b.y + 0.36)[0] - x);
       el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${Math.min(1.1, cell / 90)})`;
+    }
+    if (this.beacon) {
+      const [x, y] = st.spot(...this.beacon), unit = Math.abs(st.spot(this.beacon[0] + 1, this.beacon[1])[0] - x), el = $("#beacon");
+      el.style.width = el.style.height = `${unit * 0.94}px`;
+      el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
     }
     if (this.anchor) {
       const [x, y] = st.spot(this.anchor.x, this.anchor.y), r = this.bubble.getBoundingClientRect(), unit = Math.abs(st.spot(this.anchor.x + 1, this.anchor.y)[0] - x), above = y - unit * 0.62 - r.height > 8;

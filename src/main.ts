@@ -4,6 +4,7 @@ import { brightest, CENTER, cell, clone, COLS, forecast, inside, landing, need, 
 import type { Action, Event, State } from "./rules.ts";
 import { pauseAudio, playMood, prepareAudio, setDusk, setVolumes, sfx, unlockAudio } from "./audio.ts";
 import { Director } from "./director.ts";
+import { asked, firstDay, lessonOf, LESSONS } from "./lesson.ts";
 import { open as openGpu } from "@leeabc/engine";
 import { GLSL } from "./gfx/glsl.ts";
 import { firstTime, persist, save, today } from "./save.ts";
@@ -46,6 +47,8 @@ let over: [c: number, r: number] | null = null;
 /** An order given while the last one is still being carried out. */
 let queued: Action | null = null;
 let outlook: Outlook | null = null;
+/** The first day with somebody at your side: whether tonight has been looked at, and what comes after it. */
+let lesson: { peeked: boolean; then: () => void } | null = null;
 
 const pause = (seconds: number) => {
   const { promise, resolve } = Promise.withResolvers<void>();
@@ -68,6 +71,7 @@ function frame() {
   else if (phase === "show") stage.insets = { top: 70, right: 0, bottom: (screen.querySelector(".plaque")?.clientHeight ?? 0) + 30, left: 0 };
   else if (phase === "end") stage.insets = { top: 10, right: 0, bottom: wide ? H * 0.36 : H * 0.42, left: 0 };
   else stage.insets = hud.insets(phase === "night" || phase === "choose" || phase === "wager");
+  if (lesson && (phase === "play" || phase === "busy")) stage.insets.top += $("#coach").offsetHeight + 10;
   if (phase === "choose") stage.insets.bottom = Math.min(H * 0.55, wide ? 300 : 330);
   const table = box(".table");
   if (table) wide ? (stage.insets.right = W - table.left + 14) : (stage.insets.bottom = H - table.top + 8);
@@ -104,6 +108,14 @@ function point(card: number | null, c = CENTER, r = 0) {
     { transform: `${a} scale(1.4)`, opacity: 0 }, { transform: `${a} scale(1)`, opacity: 1, offset: 0.16 },
     { transform: `${b} scale(1)`, opacity: 1, offset: 0.62, easing: "ease-in-out" }, { transform: `${b} scale(1.4)`, opacity: 0, offset: 0.85 }, { transform: `${b} scale(1.4)`, opacity: 0 },
   ], { duration: 2100, iterations: Infinity });
+}
+
+/** The same fingertip on a button. */
+function tapOn(button: HTMLElement) {
+  guide?.cancel();
+  const r = button.getBoundingClientRect(), at = `translate(${r.x + r.width / 2}px, ${r.y + r.height / 2}px)`;
+  finger.hidden = false;
+  guide = finger.animate([{ transform: `${at} scale(1.5)`, opacity: 0 }, { transform: `${at} scale(1.2)`, opacity: 1, offset: 0.3 }, { transform: `${at} scale(0.85)`, opacity: 1, offset: 0.5 }, { transform: `${at} scale(1.2)`, opacity: 1, offset: 0.7 }, { transform: `${at} scale(1.5)`, opacity: 0 }], { duration: 1500, iterations: Infinity });
 }
 
 let toasts = Promise.resolve();
@@ -152,6 +164,8 @@ function meet(s: State) {
   for (const p of s.grid) if (p && !save.met.includes(meshOf(p))) save.met.push(meshOf(p));
 }
 function remember() {
+  // What is built while learning is not a run to come back to.
+  if (lesson) return;
   save.run = run && run.phase !== "over" ? run : null;
   save.runDaily = daily;
   persist();
@@ -168,12 +182,55 @@ function ready() {
   director.promise(outlook?.light ?? 0, need(run));
   foresee(run);
   enter("play");
-  hud.say(advice(run));
+  if (lesson) coach(run);
+  else hud.say(advice(run));
   if (queued) {
     const a = queued;
     queued = null;
     void act(a);
   }
+}
+
+// ---- the first day ----
+
+/** Nobody has ever played here, as far as anyone remembers. */
+const newcomer = () => !save.tips.length && !save.bestDay && !save.run;
+/** One day with somebody at your side, and then whatever was wanted in the first place. */
+function teach(then: () => void) {
+  lesson = { peeked: false, then };
+  daily = null;
+  run = firstDay();
+  close();
+  void raise(run);
+}
+/** Says what to do now, lights up where, and leaves everything else in the dark. */
+function coach(s: State) {
+  const i = lessonOf(s, lesson!.peeked), { title, say, build, press } = LESSONS[i]!, card = build ? s.hand.findIndex((p) => p.kind === build.kind) : -1;
+  hud.coach({ i, n: LESSONS.length, title, text: say(fmt(outlook?.light ?? 0), fmt(need(s))), wants: press ?? "build", card, at: build ? [colX(build.c), rowY(build.r)] : null });
+  point(null);
+  frame();
+  // The camera is still settling into the frame.
+  setTimeout(() => {
+    if (phase !== "play" || held !== null || !lesson || run !== s || lessonOf(s, lesson.peeked) !== i) return;
+    if (build) point(card, build.c, build.r);
+    else tapOn($(`#${press}`));
+  }, 700);
+}
+/** The day is over, whether it was seen to the end or not. */
+function unlearn() {
+  lesson = null;
+  hud.coach(null);
+  point(null);
+}
+function graduate() {
+  // What has been shown need not be said again.
+  for (const id of ["lesson", "build", "fuse", "goal", "doomed", "peek", "far"]) firstTime(id);
+  hud.coach(null);
+  hud.say(null);
+  enter("end");
+  sfx.offer();
+  open("sheet", `<div class="sheet"><h2>你會了！</h2><ol class="how"><li>每天有 7 份沙，能蓋 7 棟。沙用完，城就翻過去。</li><li>每晚要的光越來越多。不夠亮，玻璃就裂一道；裂三道，沙漏就碎了。</li><li>每天早上選一樣新東西，帶進下一天。撐過十二天就贏了！</li></ol>
+    <div class="foot"><button class="btn big" data-do="lesson">再看一次</button><button class="btn go big" data-do="learned">開始玩</button></div></div>`);
 }
 
 function advice(s: State): string | null {
@@ -247,6 +304,7 @@ function peek(on: boolean) {
   if (on === (stage.omen !== null)) return;
   $("#peek").classList.toggle("go", on);
   stage.omen = on && s ? forecast(s).state : null;
+  if (lesson && s && !on && !lesson.peeked && LESSONS[lessonOf(s, false)]!.press === "peek") (lesson.peeked = true), coach(s);
   void stage.tween(0.4, ((from) => (k: number) => (stage.wide = from + ((on ? 1 : 0) - from) * k))(stage.wide));
   if (on) sfx.page();
 }
@@ -256,6 +314,12 @@ async function act(a: Action) {
   if (!s) return;
   if (phase === "busy") return void (queued = a);
   if (phase !== "play") return;
+  if (lesson && !asked(s, lesson.peeked, a)) {
+    sfx.nope();
+    aim(null);
+    pick(null);
+    return coach(s);
+  }
   peek(false);
   const goal = need(s), cracks = s.cracks, events = step(s, a), night = events.some((e) => e.t === "flip");
   if (!events.length) return void sfx.nope();
@@ -264,7 +328,8 @@ async function act(a: Action) {
   inspect(null);
   hud.note(null);
   // The first night is worth watching; from the second on it may be hurried.
-  hud.say(night && s.day > 1 && firstTime("hurry") ? "點一下畫面，夜晚會走快一點。" : null);
+  hud.say(lesson ? (night ? "掉得越遠，光越亮！" : null) : night && s.day > 1 && firstTime("hurry") ? "點一下畫面，夜晚會走快一點。" : null);
+  if (lesson && night) hud.coach(null);
   point(null);
   meet(s);
   remember();
@@ -274,8 +339,9 @@ async function act(a: Action) {
   // The rules already know how the night ends; the player should not.
   hud.cracked(cracks);
   await director.play(events, s, goal);
-  reveal(events);
   if (run !== s) return;
+  if (lesson && s.phase !== "build") return graduate();
+  if (!lesson) reveal(events);
   switch (s.phase) {
     case "build": return ready();
     case "choose": return choose(s);
@@ -437,6 +503,7 @@ function onward() {
 }
 
 function begin(date: string | null) {
+  unlearn();
   daily = date;
   found = [];
   queued = held = stage.hand = null;
@@ -493,6 +560,7 @@ let shown: State = showcase();
 let turning = false;
 
 function title() {
+  unlearn();
   run = null;
   held = queued = stage.hand = null;
   hud.say(null);
@@ -520,6 +588,7 @@ function welcome() {
       ${kept ? `<button class="btn go big" data-do="resume">繼續第 ${kept.day} 天</button><button class="btn" data-do="start">重新開始</button>` : `<button class="btn go big" data-do="start">開始</button>`}
       ${save.open ? `<div class="rank"><button class="btn round" data-do="easier" aria-label="降低難度">−</button><span>難度 <b>${save.rank}</b><small>${save.rank ? `每晚要的光多 ${Math.round((RANK_STEP ** save.rank - 1) * 100)}%` : "原本的樣子"}</small></span><button class="btn round" data-do="harder" aria-label="提高難度">＋</button></div>` : ""}
       <button class="btn" data-do="daily">今日挑戰${done ? `<small>最好：${done.won ? "撐過十二天" : `第 ${done.day} 天`}</small>` : ""}</button>
+      <button class="btn" data-do="lesson">怎麼玩</button>
       <div class="two"><button class="btn" data-do="gallery">${ICON.book}圖鑑</button><button class="btn" data-do="settings">${ICON.gear}設定</button></div>
     </div>
     <p class="best">${save.bestDay ? `最遠到過 <b>第 ${save.bestDay} 天</b>` : "點一下沙漏，把它翻過去。"}</p></div>`);
@@ -569,13 +638,15 @@ function settings() {
   open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button><h2>設定</h2>
     <div>${(Object.keys(SWITCHES) as (keyof typeof SWITCHES)[]).map((id) => `<button class="toggle" data-do="switch" data-id="${id}" aria-pressed="${save[id]}">${SWITCHES[id]}</button>`).join("")}</div>
     <ol class="how"><li>每蓋一棟，用掉一份沙。沙流完，城就翻過去。</li><li>同樣的三棟靠在一起，合併變大。</li><li>每掉 1 格，光多一倍。每掉 3 格，最前面多碎一棟。</li><li>每晚的光要夠，不夠玻璃就裂。裂三次就碎。</li></ol>
-    ${playing ? `<div class="foot"><button class="btn" data-do="title">存檔，回標題</button><button class="btn" data-do="again">放棄，重新開始</button></div>` : ""}</div>`);
+    ${lesson ? `<div class="foot"><button class="btn" data-do="title">離開教學，回標題</button></div>` : playing ? `<div class="foot"><button class="btn" data-do="title">存檔，回標題</button><button class="btn" data-do="again">放棄，重新開始</button></div>` : ""}</div>`);
 }
 
 const DO: Record<string, (e: HTMLElement) => void> = {
-  start: () => begin(null),
+  start: () => (newcomer() ? teach(() => begin(null)) : begin(null)),
   again: () => begin(daily),
-  daily: () => begin(today()),
+  daily: () => (newcomer() ? teach(() => begin(today())) : begin(today())),
+  lesson: () => teach(lesson?.then ?? (save.run ? title : () => begin(null))),
+  learned: () => (firstTime("lesson"), lesson!.then()),
   resume: () => ((run = save.run), (daily = save.runDaily), (found = []), close(), void raise(run!)),
   title,
   onward,
@@ -616,6 +687,7 @@ function release(e: PointerEvent) {
   const at = drag && !drag.moved ? null : under(e, true);
   if (held !== null && at && playing()) return void (sfx.drop(), act({ t: "build", hand: held, c: at[0], r: at[1] }));
   aim(null);
+  if (lesson && run && phase === "play") pick(null), coach(run);
 }
 $("#cards").addEventListener("pointerdown", (e) => {
   const card = (e.target as HTMLElement).closest<HTMLElement>(".card");
@@ -686,6 +758,7 @@ screen.addEventListener("click", (e) => {
   DO[el.dataset.do!]!(el);
 });
 $("#menu").addEventListener("click", () => tossing || (sfx.page(), settings()));
+$("#coach").addEventListener("click", (e) => (e.target as HTMLElement).closest("button") && (sfx.click(), DO.learned!(screen)));
 $("#flip").addEventListener("click", () => phase === "play" && void act({ t: "flip" }));
 const peeker = $("#peek");
 peeker.addEventListener("pointerdown", (e) => (peeker.setPointerCapture(e.pointerId), peek(true)));

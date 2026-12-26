@@ -174,6 +174,24 @@ canvas.ready { opacity: 1 !important; }
 #toast b { font: 700 1.15rem HourSerif, serif; }
 #toast span { color: var(--dim); font-size: 0.88rem; }
 
+/* ---- somebody at your side ---- */
+#coach { position: fixed; z-index: 6; left: 50%; top: calc(0.9rem + var(--safe-t)); width: min(27rem, calc(100vw - 37rem)); transform: translateX(-50%); padding: 0.75rem 1.1rem 0.7rem; border-radius: 0.8rem; background: linear-gradient(#fbeecb, #e9c98a); color: #2a1808; box-shadow: 0 0.6rem 1.8rem rgb(0 0 0 / 0.45), 0 0 2rem rgb(255 200 110 / 0.35); animation: coach-in 0.35s cubic-bezier(0.2, 1.2, 0.4, 1); }
+@keyframes coach-in { from { opacity: 0; transform: translate(-50%, -1rem); } }
+#coach div { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; }
+#coach b { font: 700 1.25rem/1.4 HourSerif, serif; }
+#coach p { font-size: 0.98rem; line-height: 1.5; text-wrap: pretty; }
+#coach button { margin-top: 0.2rem; padding: 0.2rem 0; font-size: 0.82rem; color: #7a5523; text-decoration: underline; text-underline-offset: 0.2em; }
+.steps { display: inline-flex; gap: 0.3rem; }
+.steps i { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: rgb(90 56 16 / 0.25); }
+.steps .done { background: #a86f2c; }
+.steps .now { background: #c8401f; box-shadow: 0 0 0 2px rgb(200 64 31 / 0.3); }
+#beacon { position: fixed; z-index: 2; left: 0; top: 0; pointer-events: none; border-radius: 0.5rem; border: 3px solid #ffe9b0; background: rgb(255 214 130 / 0.22); box-shadow: 0 0 1.4rem rgb(255 206 110 / 0.9), inset 0 0 1.2rem rgb(255 206 110 / 0.55); animation: beacon 0.7s infinite alternate ease-in-out; }
+@keyframes beacon { from { opacity: 0.6; } to { opacity: 1; } }
+[data-lesson="build"] .card:not(.wanted), [data-lesson="build"] .acts .btn, [data-lesson="peek"] :is(.card, #flip), [data-lesson="flip"] :is(.card, #peek) { opacity: 0.32; pointer-events: none; }
+.card.wanted, [data-lesson="peek"] #peek, [data-lesson="flip"] #flip { box-shadow: 0 0 0 3px #ffe9b0, 0 0 1.8rem rgb(255 206 110 / 0.75); }
+/* The two numbers everything is about. */
+[data-lesson="flip"] .light { border-radius: 0.1rem; outline: 3px solid #ffe9b0; outline-offset: 0.32rem; }
+
 /* ---- phases ---- */
 [data-phase="title"] #board, [data-phase="title"] #hand, [data-phase="boot"] #board, [data-phase="boot"] #hand, [data-phase="show"] #board, [data-phase="show"] #hand,
 [data-phase="end"] #hand, [data-phase="end"] #board { opacity: 0; pointer-events: none; }
@@ -262,7 +280,7 @@ canvas.ready { opacity: 1 !important; }
 .sheet { position: relative; width: min(33rem, 100%); max-height: calc(100vh - 2rem); overflow-y: auto; padding: 1.5rem 1.6rem; display: grid; gap: 0.9rem; touch-action: pan-y; }
 .sheet .x { position: absolute; right: 0.8rem; top: 0.8rem; }
 .sheet p { color: var(--dim); }
-.sheet .how { display: grid; gap: 0.35rem; color: var(--paper); padding-left: 1.2rem; list-style: decimal; }
+.sheet .how { display: grid; gap: 0.35rem; color: var(--paper); padding-left: 1.2rem; list-style: decimal; text-wrap: pretty; }
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.8rem; width: 100%; border-bottom: 1px solid rgb(208 160 82 / 0.16); }
 .toggle::after { content: ""; width: 2.8rem; height: 1.5rem; border-radius: 1rem; background: radial-gradient(circle at 0.75rem 50%, var(--dim) 0.5rem, transparent 0.55rem), rgb(0 0 0 / 0.45); box-shadow: inset 0 0 0 1px var(--hair); }
 .toggle[aria-pressed="true"]::after { background: radial-gradient(circle at 2.05rem 50%, #2a1808 0.5rem, transparent 0.55rem), var(--brass); }
@@ -321,6 +339,10 @@ canvas.ready { opacity: 1 !important; }
   @keyframes table-in { from { opacity: 0; transform: translateY(3rem); } }
   #say { top: auto; bottom: calc(16.5rem + var(--safe-b)); font-size: 0.9rem; width: max-content; }
   #bubble { max-width: 14.5rem; }
+  #coach { left: 0.5rem; right: 0.5rem; top: calc(7.1rem + var(--safe-t)); width: auto; transform: none; padding: 0.55rem 0.9rem 0.5rem; }
+  #coach b { font-size: 1.12rem; }
+  #coach p { font-size: 0.92rem; }
+  @keyframes coach-in { from { opacity: 0; transform: translateY(-1rem); } }
   #screen[data-kind="title"] { align-content: space-between; justify-items: center; text-align: center; padding: calc(2.2rem + var(--safe-t)) 1.5rem calc(1.6rem + var(--safe-b)); background: linear-gradient(rgb(10 7 12 / 0.66), transparent 34%, transparent 56%, rgb(10 7 12 / 0.8)); }
   .pitch { margin: 0.4rem 0 0; font-size: 1rem; }
   .best { margin-top: 0.6rem; }
@@ -341,6 +363,7 @@ canvas.ready { opacity: 1 !important; }
   .card canvas { width: 3.9rem; height: 3.9rem; }
   .card small { font-size: 0.74rem; }
   .btn { min-height: 2.6rem; }
+  #coach { width: calc(100vw - 29.5rem); top: 0.5rem; padding: 0.45rem 0.8rem; }
   .choice { min-height: 8rem; padding-block: 0.7rem; }
   .choice .seal, .choice canvas { width: 3.6rem; height: 3.6rem; }
   #screen[data-kind="title"] { padding-block: 0.6rem; }
