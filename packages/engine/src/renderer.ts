@@ -131,17 +131,16 @@ export class Renderer {
   private look = new Block(ENGINE.final.structs.get("Look")!);
   /** The light's view when the shadow map was last drawn. */
   private shadowVP: M4 = ident();
-  /** Frames since anything moved, and frames drawn at all. */
+  /** Frames since anything moved. */
   private rest = 0;
-  private beat = 0;
   /** Nothing is left from the last picture that this one could use. */
-  private stale = true;
+  stale = true;
   /** The model asked for last to be looked at closely. */
   private near: string | null = null;
 
   /**
    * `sight` is for small screens. It says how models are looked at, so that they are built with no more detail than can be seen there,
-   * and whatever is soft about the picture is drawn smaller and in turns as well.
+   * whatever is soft about the picture is drawn smaller, and only half as many pictures are drawn a second.
    */
   constructor(readonly gpu: Gpu, worker: string, private models: Record<string, Model>, private sight?: Sight) {
     const solid = { buffers: [MESH], targets: ["hdr"], depth: { write: true, test: true }, samples: MANY } as const, caster = { buffers: [MESH], fs: null, depth: { write: true, test: true, bias: [3, 1.5] } } as const, E = ENGINE;
@@ -224,10 +223,14 @@ export class Renderer {
     });
   }
 
+  /** Pixels to each point of the screen, as far as anyone can tell them apart. A screen in the hand is looked at from closer by. */
+  get density() {
+    return Math.min(this.sight ? 3 : 2, devicePixelRatio || 1);
+  }
   resize(W: number, H: number) {
     this.W = W;
     this.H = H;
-    const { gpu } = this, dpr = Math.min(2, devicePixelRatio || 1, Math.sqrt(this.budget / (W * H))), w = Math.max(2, Math.round(W * dpr)), h = Math.max(2, Math.round(H * dpr));
+    const { gpu } = this, dpr = Math.min(this.density, Math.sqrt(this.budget / (W * H))), w = Math.max(2, Math.round(W * dpr)), h = Math.max(2, Math.round(H * dpr));
     this.stale = true;
     if (w === this.w && h === this.h && this.msaa) return this.aim();
     this.w = w;
@@ -346,9 +349,9 @@ export class Renderer {
     gpu.fill(this.glow, s.glow);
     // The shadow map is just large enough for the scene from wherever the light stands.
     const K = s.key, view = lookAt([K[0] * 20, K[1] * 20, K[2] * 20], [0, 0, 0], Math.abs(K[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0]), [bx, by, bz] = this.bounds, reach = (r: number) => Math.abs(view[r]!) * bx + Math.abs(view[r + 4]!) * by + Math.abs(view[r + 8]!) * bz;
-    // A scene at rest changes so slowly that everything soft about it can take turns. On a small screen nobody can tell even while it moves.
-    const still = s.motion === "none", rest = still ? this.rest++ : (this.rest = 0), all = this.stale || s.motion === "cut" || (rest < 2 && !this.sight);
-    const turn = (this.sight ? this.beat++ : rest) % 4, fresh = all || turn % (still ? 4 : 2) === 0, even = all || turn % 2 === 1, odd = all || turn % 2 === 0;
+    // A scene at rest changes so slowly that everything soft about it can take turns. Where half as many pictures are drawn, shadows wait for half as many.
+    const rest = s.motion === "none" ? this.rest++ : (this.rest = 0), all = this.stale || s.motion === "cut" || rest < 2;
+    const fresh = all || rest % (this.sight ? 2 : 4) === 0, even = all || rest % 2 === 1, odd = all || rest % 2 === 0;
     this.stale = s.motion === "cut";
     if (fresh) this.shadowVP = mul(ortho(reach(0), reach(1), 8, 32), view);
     this.describe(s);
@@ -388,7 +391,7 @@ export class Renderer {
       });
       if (odd) this.bloom(g, step);
       // The more the browser has to stretch the picture afterwards, the harder it is sharpened first.
-      const shocks = new Float32Array(12), sharp = 0.3 + 0.35 * Math.min(1, (this.W * Math.min(2, devicePixelRatio || 1)) / this.w - 1);
+      const shocks = new Float32Array(12), sharp = 0.3 + 0.35 * Math.min(1, (this.W * this.density) / this.w - 1);
       s.shocks.slice(-3).forEach((k, i) => shocks.set(k, i * 4));
       this.look.set("res", [this.w, this.h]).set("time", this.time).set("hit", s.hit).set("fade", s.fade).set("chill", s.chill).set("gain", s.light.gain).set("tintHi", s.light.hi).set("tintLo", s.light.lo).set("sharp", sharp).set("shock", shocks);
       g.pass({ color: [{ tex: g.screen, clear: true }] }, (p) => p.use(pipes.final).push("K", this.look).bind("tex", this.hdr).bind("bloom", this.ups[0] ?? this.chain[0]!).draw(3));

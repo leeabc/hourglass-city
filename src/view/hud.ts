@@ -76,13 +76,13 @@ export class Hud {
   private hand(list: Plan[], held: number | null) {
     this.cards.innerHTML = list.map((p, i) => {
       const k = KINDS[p.kind];
-      return `<button class="card${held === i ? " held" : ""}" data-i="${i}" style="--c:${k.tint}"><canvas width="240" height="240" data-mesh="${meshOf(p)}"></canvas><span class="what"><b>${k.sizes[p.lv - 1]}</b>${pips(p.lv)}<small>${k.rule}</small></span></button>`;
+      return `<button class="card${held === i ? " held" : ""}" data-i="${i}" style="--c:${k.tint}"><canvas data-mesh="${meshOf(p)}"></canvas><span class="what"><b>${k.sizes[p.lv - 1]}</b>${pips(p.lv)}<small>${k.rule}</small></span></button>`;
     }).join("");
     this.pictures(this.cards);
   }
   /** Fills in portraits as soon as they are painted. */
   pictures(from: ParentNode) {
-    for (const c of from.querySelectorAll<HTMLCanvasElement>("canvas[data-mesh]")) void this.stage.portrait(c.dataset.mesh!).then((p) => (c.getContext("2d")!.drawImage(p, 0, 0), c.classList.add("ready")));
+    for (const c of from.querySelectorAll<HTMLCanvasElement>("canvas[data-mesh]")) void this.stage.portrait(c.dataset.mesh!).then((p) => ((c.width = p.width), (c.height = p.height), c.getContext("2d")!.drawImage(p, 0, 0), c.classList.add("ready")));
   }
   hold(i: number | null) {
     [...this.cards.children].forEach((e, j) => e.classList.toggle("held", i === j));

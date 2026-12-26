@@ -1,23 +1,26 @@
-/** Keeps sixty pictures a second by giving up sharpness, and takes sharpness back when there is time to spare. */
+/** Keeps pictures coming evenly by giving up finery, then sharpness, and takes both back when there is time to spare. */
 import type { Renderer } from "./renderer.ts";
 
 /** Milliseconds of graphics work per picture that leave room for spare pixels. */
 const EASE = 5.5;
 /** Each step down the ladder leaves about this much of the work. */
 const STEP = 0.85;
+/** Ways to draw, from fine to light: pixels as a share of what looks sharp, and finery. */
+const RUNGS: readonly (readonly [pixels: number, quality: 0 | 1 | 2])[] = [[1, 2], [1, 1], [1, 0], [0.8, 0], [0.64, 0], [0.5, 0]];
 interface Manner {
-  /** Ways to draw, from fine to light: pixels as a share of what looks sharp, and finery. */
-  rungs: readonly (readonly [pixels: number, quality: 0 | 1 | 2])[];
+  /** Pictures a second to aim for, and the milliseconds from one to the next below which the screen is asking too soon. */
+  rate: number;
+  gap: number;
   /** Milliseconds of graphics work per picture that just leave enough for the rest. */
   limit: number;
-  /** Seconds to look back over, and the share of sixty a second that is good enough. */
+  /** Seconds to look back over, and the share of the rate that is good enough. */
   span: number;
   least: number;
 }
-/** A machine on a desk is as fast in an hour as it is now, and finery goes before sharpness. */
-const LARGE: Manner = { rungs: [[1, 2], [1, 1], [1, 0], [0.8, 0], [0.64, 0], [0.5, 0]], limit: 14, span: 1.7, least: 0.87 };
-/** One in the hand grows hot and slow, so it keeps half as much again in reserve and is seen to sooner. Its pixels are too fine to be missed one by one, so they go first. */
-const SMALL: Manner = { rungs: [[1, 2], [0.84, 2], [0.7, 2], [0.62, 1], [0.52, 1], [0.46, 0], [0.38, 0], [0.31, 0], [0.25, 0]], limit: 10, span: 0.6, least: 0.92 };
+/** A machine on a desk is as fast in an hour as it is now. The fastest screens get every second picture: an even pace looks smoother than a hurried, ragged one. */
+const LARGE: Manner = { rate: 60, gap: 9.5, limit: 14, span: 1.7, least: 0.87 };
+/** One in the hand has pixels enough for a picture twice as sharp, but not sixty times a second. It draws half as many, and as it grows hot and slow it keeps more time in reserve. */
+const SMALL: Manner = { rate: 30, gap: 26, limit: 20, span: 1, least: 0.85 };
 
 export class Pace {
   /** False holds the resolution where it is, for measuring. */
@@ -53,8 +56,7 @@ export class Pace {
   tick(now: number): number | null {
     this.pulse = Math.min(this.pulse, now - this.beat);
     this.beat = now;
-    // The fastest screens get every second picture: an even pace looks smoother than a hurried, ragged one.
-    if (now - this.last < 9.5) return null;
+    if (now - this.last < this.manner.gap) return null;
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
     if (dt > 0 && !this.r.busy) this.measure(dt);
@@ -65,8 +67,8 @@ export class Pace {
     this.clock += dt;
     this.frames++;
     if (this.clock < this.manner.span) return;
-    // The pace as a share of sixty a second, or of what the screen allows.
-    const share = this.frames / this.clock / Math.min(60, 1000 / this.pulse), half = Math.abs(share - 0.5) < 0.03;
+    // The pace as a share of what is aimed for, or of what the screen allows. Every phone's screen allows thirty: one that asks less often is waiting for a slow picture.
+    const { rate } = this.manner, pace = this.frames / this.clock, share = pace / (this.r.small ? rate : Math.min(rate, 1000 / this.pulse)), half = Math.abs(pace - 30) < 1.8;
     this.frames = this.clock = 0;
     if (!this.steady || share >= this.manner.least) return void ((this.fall = null), (this.thirty = false), (this.slow = 0));
     if (++this.slow < 2 || (this.thirty && half)) return;
@@ -77,7 +79,7 @@ export class Pace {
       // A little more than it takes, for one change is less of a nuisance than two.
       return this.go(this.at + Math.ceil(Math.log(share * 0.95) / Math.log(STEP)));
     }
-    // A phone that saves its battery stops at thirty, however little there is to draw. Then the picture may as well be a good one.
+    // A laptop that saves its battery may stop at thirty, however little there is to draw. Then the picture may as well be a good one.
     if (!half || !this.fall.half) return;
     this.thirty = true;
     this.top = this.fall.at;
@@ -97,12 +99,16 @@ export class Pace {
   }
   /** Milliseconds a picture takes. Whatever else keeps the machine busy for a moment is not held against it. */
   private async cost() {
+    const { r } = this;
     let least = Infinity;
     for (let i = 0; i < 4; i++) {
       const t = performance.now();
-      this.draw();
-      this.draw();
-      await this.r.gpu.sync();
+      for (let j = 0; j < 2; j++) {
+        // On a small screen what counts is a picture in full motion, with nothing left over from the one before.
+        r.stale ||= r.small;
+        this.draw();
+      }
+      await r.gpu.sync();
       least = Math.min(least, (performance.now() - t) / 2);
     }
     return least;
@@ -112,7 +118,7 @@ export class Pace {
   private get ladder(): (readonly [pixels: number, quality: 0 | 1 | 2])[] {
     const { floor } = this.r, spare: [number, 2][] = [];
     for (let n = this.best; n > floor * 1.08; n *= STEP) spare.push([n, 2]);
-    return [...spare, ...this.manner.rungs.map(([k, q]) => [k * floor, q] as const)];
+    return [...spare, ...RUNGS.map(([k, q]) => [k * floor, q] as const)];
   }
   private go(to: number) {
     const { r, ladder } = this;
@@ -141,11 +147,16 @@ export class Pace {
     this.draw = draw;
     // A graphics chip that was idle needs a moment to wake up.
     for (let i = 0; i < 6; i++) await time();
-    if (!r.small) {
+    if (r.small) {
+      // Every pixel there is, if it comes to that. A slow phone would take long to draw them, so the climb begins at what looks sharp enough.
+      this.best = r.W * r.H * r.density ** 2;
+      this.go(this.ladder.length - RUNGS.length);
+      for (let from = Infinity; this.at < from; ) (from = this.at), await this.adapt();
+    } else {
       const a = await at(1.2e6), b = a.t < EASE ? await at(4e6) : a;
       this.best = Math.min(5e6, b.n > a.n ? a.n + ((EASE - a.t) * (b.n - a.n)) / Math.max(0.1, b.t - a.t) : 0);
+      this.go(0);
     }
-    this.go(0);
     // Whoever cannot keep up with that starts further down, rather than finding out while playing.
     for (let i = 0; i < 4; i++) {
       const t = await this.cost(), { limit } = this.manner;

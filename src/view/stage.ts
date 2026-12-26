@@ -786,7 +786,7 @@ export class Stage {
     return promise;
   }
   private sitting(mesh: string) {
-    const { exhibit, insets, time, fade, chill } = this, size = 240, out = document.createElement("canvas");
+    const { exhibit, insets, time, fade, chill } = this, size = 360, out = document.createElement("canvas");
     this.exhibit = { mesh, turn: 0.08, lit: 0.4, hour: 0.6, close: false };
     this.insets = { top: 0, right: 0, bottom: 0, left: 0 };
     this.time = this.chill = 0;

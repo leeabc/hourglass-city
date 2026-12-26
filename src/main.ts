@@ -364,7 +364,7 @@ function choose(s: State) {
     <div class="choices">${s.offer.map((o, i) => {
       if (o.t === "law") return `<button class="choice" data-do="take" data-i="${i}"><span class="seal" aria-hidden="true">${LAWS[o.id].name[0]}</span><b>${LAWS[o.id].name}</b><p>${LAWS[o.id].text}</p></button>`;
       const k = KINDS[o.id];
-      return `<button class="choice" data-do="take" data-i="${i}" style="--c:${k.tint}"><canvas width="240" height="240" data-mesh="${o.id}2"></canvas><b>新建築：${k.name}</b><p>${k.rule}</p></button>`;
+      return `<button class="choice" data-do="take" data-i="${i}" style="--c:${k.tint}"><canvas data-mesh="${o.id}2"></canvas><b>新建築：${k.name}</b><p>${k.rule}</p></button>`;
     }).join("")}</div>`);
   sfx.offer();
   void stage.pace.adapt();
